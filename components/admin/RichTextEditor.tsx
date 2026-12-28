@@ -9,7 +9,16 @@ import Underline from '@tiptap/extension-underline';
 import Image from '@tiptap/extension-image';
 import Link from '@tiptap/extension-link';
 import TextAlign from '@tiptap/extension-text-align';
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useCallback, useState, useMemo } from 'react';
+
+export interface InternalLinkOption {
+  type: 'blog' | 'service' | 'product' | 'page';
+  label_en: string;
+  label_ar?: string;
+  url: string;
+  slug?: string;
+  badge?: string;
+}
 
 interface RichTextEditorProps {
   value: string;
@@ -17,6 +26,7 @@ interface RichTextEditorProps {
   placeholder?: string;
   dir?: 'ltr' | 'rtl';
   label?: string;
+  internalLinks?: InternalLinkOption[];
 }
 
 const FONT_COLORS = [
@@ -45,8 +55,16 @@ export function RichTextEditor({
   placeholder = 'Write content here...',
   dir = 'ltr',
   label,
+  internalLinks = [],
 }: RichTextEditorProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [showLinkPicker, setShowLinkPicker] = useState(false);
+  const [linkMode, setLinkMode] = useState<'internal' | 'custom'>('internal');
+  const [linkSearch, setLinkSearch] = useState('');
+  const [linkTypeFilter, setLinkTypeFilter] = useState<'all' | 'blog' | 'service' | 'product' | 'page'>('all');
+  const [customUrl, setCustomUrl] = useState('');
+  const [anchorText, setAnchorText] = useState('');
+  const [openInNewTab, setOpenInNewTab] = useState(false);
 
   const editor = useEditor({
     extensions: [
@@ -56,7 +74,12 @@ export function RichTextEditor({
       Highlight.configure({ multicolor: true }),
       Underline,
       Image.configure({ inline: false, allowBase64: true }),
-      Link.configure({ openOnClick: false }),
+      Link.configure({
+        openOnClick: false,
+        HTMLAttributes: {
+          class: 'text-corematrix-green400 underline underline-offset-2 hover:text-corematrix-green300',
+        },
+      }),
       TextAlign.configure({ types: ['heading', 'paragraph'] }),
     ],
     content: value,
@@ -99,14 +122,92 @@ export function RichTextEditor({
     }
   }, [editor]);
 
-  const setLink = useCallback(() => {
-    const url = window.prompt('Enter URL:', editor?.getAttributes('link').href ?? '');
-    if (url === null) return;
-    if (url === '') {
-      editor?.chain().focus().extendMarkRange('link').unsetLink().run();
-    } else {
-      editor?.chain().focus().extendMarkRange('link').setLink({ href: url }).run();
+  const filteredInternalLinks = useMemo(() => {
+    const q = linkSearch.trim().toLowerCase();
+    return internalLinks.filter((item) => {
+      if (linkTypeFilter !== 'all' && item.type !== linkTypeFilter) return false;
+      if (!q) return true;
+      return (
+        item.label_en.toLowerCase().includes(q) ||
+        (item.label_ar || '').toLowerCase().includes(q) ||
+        item.url.toLowerCase().includes(q) ||
+        item.type.toLowerCase().includes(q)
+      );
+    });
+  }, [internalLinks, linkSearch, linkTypeFilter]);
+
+  const applyLink = useCallback(
+    (href: string, fallbackText?: string, blank = false) => {
+      if (!editor || !href.trim()) return;
+      const cleanHref = href.trim();
+      const { from, to, empty } = editor.state.selection;
+      const textToUse = (anchorText.trim() || fallbackText || cleanHref);
+
+      const linkAttrs = blank
+        ? { href: cleanHref, target: '_blank', rel: 'noopener noreferrer' }
+        : { href: cleanHref, target: null, rel: null };
+
+      if (!empty) {
+        const selected = editor.state.doc.textBetween(from, to, ' ').trim();
+        if (anchorText.trim() && anchorText.trim() !== selected) {
+          editor
+            .chain()
+            .focus()
+            .deleteSelection()
+            .insertContent({
+              type: 'text',
+              text: textToUse,
+              marks: [{ type: 'link', attrs: linkAttrs }],
+            })
+            .run();
+        } else {
+          editor.chain().focus().extendMarkRange('link').setLink(linkAttrs).run();
+        }
+      } else if (editor.isActive('link')) {
+        editor.chain().focus().extendMarkRange('link').setLink(linkAttrs).run();
+      } else {
+        editor
+          .chain()
+          .focus()
+          .insertContent([
+            {
+              type: 'text',
+              text: textToUse,
+              marks: [{ type: 'link', attrs: linkAttrs }],
+            },
+            { type: 'text', text: ' ' },
+          ])
+          .run();
+      }
+
+      setShowLinkPicker(false);
+      setLinkSearch('');
+      setCustomUrl('');
+      setAnchorText('');
+    },
+    [editor, anchorText]
+  );
+
+  const openLinkPicker = useCallback(() => {
+    if (!editor) return;
+    if (showLinkPicker) {
+      setShowLinkPicker(false);
+      return;
     }
+    const existingHref = editor.getAttributes('link').href ?? '';
+    const { from, to, empty } = editor.state.selection;
+    const selectedText = empty ? '' : editor.state.doc.textBetween(from, to, ' ').trim();
+    setAnchorText(selectedText);
+    setCustomUrl(existingHref);
+    setOpenInNewTab(/^https?:\/\//i.test(existingHref));
+    setLinkMode(internalLinks.length > 0 && !/^https?:\/\//i.test(existingHref) ? 'internal' : 'custom');
+    setShowLinkPicker(true);
+  }, [editor, showLinkPicker, internalLinks.length]);
+
+  const removeLink = useCallback(() => {
+    if (!editor) return;
+    editor.chain().focus().extendMarkRange('link').unsetLink().run();
+    setShowLinkPicker(false);
   }, [editor]);
 
   if (!editor) return null;
@@ -238,9 +339,17 @@ export function RichTextEditor({
 
         <div className="mx-1 h-5 w-px bg-corematrix-border" />
 
-        {/* Link */}
-        <button type="button" title="Insert Link" onClick={setLink} className={`${btnBase} ${editor.isActive('link') ? btnActive : 'text-corematrix-textSecondary'}`}>
-          <span className="text-[11px]">🔗</span>
+        {/* Link / Smart Interlink Picker */}
+        <button
+          type="button"
+          title="Insert Internal or External Link"
+          onClick={openLinkPicker}
+          className={`flex h-7 items-center gap-1 rounded px-2 text-[11px] font-medium transition hover:bg-white/10 cursor-pointer ${
+            editor.isActive('link') || showLinkPicker ? btnActive : 'text-corematrix-textSecondary'
+          }`}
+        >
+          <span>🔗</span>
+          <span className="hidden sm:inline">Link</span>
         </button>
 
         {/* Image from URL */}
@@ -269,6 +378,162 @@ export function RichTextEditor({
           ↪
         </button>
       </div>
+
+      {/* Inline Internal / Custom Link Picker Panel */}
+      {showLinkPicker && (
+        <div className="border-x border-b border-corematrix-green700/40 bg-[#0b1610] p-3 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setLinkMode('internal');
+                  setOpenInNewTab(false);
+                }}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                  linkMode === 'internal'
+                    ? 'bg-corematrix-green700 text-white'
+                    : 'bg-corematrix-card2 text-corematrix-textMuted hover:text-white'
+                }`}
+              >
+                Internal Pages ({internalLinks.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLinkMode('custom');
+                  setOpenInNewTab(true);
+                }}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                  linkMode === 'custom'
+                    ? 'bg-corematrix-green700 text-white'
+                    : 'bg-corematrix-card2 text-corematrix-textMuted hover:text-white'
+                }`}
+              >
+                Custom URL
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              {editor.isActive('link') && (
+                <button
+                  type="button"
+                  onClick={removeLink}
+                  className="text-[11px] font-semibold text-red-400 hover:text-red-300 cursor-pointer"
+                >
+                  Unlink
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowLinkPicker(false)}
+                className="text-corematrix-textDim hover:text-white cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr,auto] gap-2 items-center">
+            <input
+              type="text"
+              value={anchorText}
+              onChange={(e) => setAnchorText(e.target.value)}
+              placeholder="Anchor text (auto-uses highlighted text or page title)"
+              className="rounded-lg border border-corematrix-border bg-corematrix-card2 px-3 py-1.5 text-xs text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
+            />
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-corematrix-textMuted cursor-pointer whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={openInNewTab}
+                onChange={(e) => setOpenInNewTab(e.target.checked)}
+                className="accent-emerald-500"
+              />
+              New tab
+            </label>
+          </div>
+
+          {linkMode === 'internal' ? (
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-1.5">
+                <input
+                  type="text"
+                  value={linkSearch}
+                  onChange={(e) => setLinkSearch(e.target.value)}
+                  placeholder="Search blogs, services, products, pages..."
+                  className="flex-1 min-w-[160px] rounded-lg border border-corematrix-border bg-corematrix-card2 px-3 py-1.5 text-xs text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
+                />
+                <select
+                  value={linkTypeFilter}
+                  onChange={(e) => setLinkTypeFilter(e.target.value as any)}
+                  className="rounded-lg border border-corematrix-border bg-corematrix-card2 px-2 py-1.5 text-[11px] text-corematrix-textPrimary outline-none"
+                >
+                  <option value="all">All</option>
+                  <option value="blog">Blogs</option>
+                  <option value="service">Services</option>
+                  <option value="product">Products</option>
+                  <option value="page">Pages</option>
+                </select>
+              </div>
+              <div className="max-h-44 overflow-y-auto rounded-lg border border-corematrix-border bg-corematrix-card2/70 divide-y divide-corematrix-border/50">
+                {filteredInternalLinks.slice(0, 40).map((item) => {
+                  const displayTitle = dir === 'rtl' ? (item.label_ar || item.label_en) : item.label_en;
+                  const typeColor =
+                    item.type === 'blog'
+                      ? 'text-blue-300 bg-blue-950/50 border-blue-500/20'
+                      : item.type === 'service'
+                        ? 'text-corematrix-green400 bg-corematrix-green900/40 border-corematrix-green700/30'
+                        : item.type === 'product'
+                          ? 'text-purple-300 bg-purple-950/50 border-purple-500/20'
+                          : 'text-slate-300 bg-slate-800/60 border-slate-600/30';
+                  return (
+                    <button
+                      key={`${item.type}-${item.url}`}
+                      type="button"
+                      onClick={() => applyLink(item.url, displayTitle, openInNewTab)}
+                      className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-corematrix-green900/25 transition cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-corematrix-textPrimary truncate">
+                          {displayTitle}
+                        </div>
+                        <div className="text-[10px] font-mono text-corematrix-textDim truncate">
+                          {item.url}
+                        </div>
+                      </div>
+                      <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase ${typeColor}`}>
+                        {item.type}
+                      </span>
+                    </button>
+                  );
+                })}
+                {filteredInternalLinks.length === 0 && (
+                  <p className="py-4 text-center text-[11px] text-corematrix-textDim">
+                    No matching internal pages found.
+                  </p>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="flex gap-2">
+              <input
+                type="url"
+                value={customUrl}
+                onChange={(e) => setCustomUrl(e.target.value)}
+                placeholder="https://example.com or /contact"
+                className="flex-1 rounded-lg border border-corematrix-border bg-corematrix-card2 px-3 py-1.5 text-xs text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
+              />
+              <button
+                type="button"
+                onClick={() => applyLink(customUrl, anchorText || customUrl, openInNewTab)}
+                disabled={!customUrl.trim()}
+                className="rounded-lg bg-corematrix-green700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-corematrix-green500 disabled:opacity-40 cursor-pointer"
+              >
+                Insert
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Editor Body */}
       <div className="rounded-b-xl border border-t-0 border-corematrix-border bg-corematrix-card2 focus-within:border-corematrix-green700 transition">

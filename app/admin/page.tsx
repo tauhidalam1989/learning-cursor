@@ -3,11 +3,12 @@
 import { useState, useEffect } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { RichTextEditor } from '@/components/admin/RichTextEditor';
+import { RichTextEditor, type InternalLinkOption } from '@/components/admin/RichTextEditor';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import ClientPartnerAdminManager from '@/components/admin/ClientPartnerAdminManager';
 import ProductCategoryAdminManager from '@/components/admin/ProductCategoryAdminManager';
 import ProductAdminManager from '@/components/admin/ProductAdminManager';
+import { OverviewAnalyticsCharts } from '@/components/admin/OverviewAnalyticsCharts';
 
 type Tab = 'overview' | 'services' | 'blogs' | 'careers' | 'applications' | 'categories' | 'newsletter' | 'portfolio' | 'client-partner' | 'product-categories' | 'products' | 'settings' | 'users';
 
@@ -22,6 +23,55 @@ function parseArrayToString(val: any): string {
     return val;
   }
   return '';
+}
+
+function toLocalDateStr(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function toLocalTimeStr(date: Date): string {
+  const h = String(date.getHours()).padStart(2, '0');
+  const min = String(date.getMinutes()).padStart(2, '0');
+  return `${h}:${min}`;
+}
+
+function splitIsoToLocalDateTime(iso?: string | null): { date: string; time: string } {
+  if (!iso) return { date: '', time: '' };
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return { date: '', time: '' };
+  return { date: toLocalDateStr(parsed), time: toLocalTimeStr(parsed) };
+}
+
+function formatScheduledDateTime(iso?: string | null): string {
+  if (!iso) return '';
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return parsed.toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function formatCountdown(targetIso?: string | null, nowMs = Date.now()): string {
+  if (!targetIso) return '';
+  const diffMs = new Date(targetIso).getTime() - nowMs;
+  if (Number.isNaN(diffMs)) return '';
+  if (diffMs <= 0) return 'Publishing shortly...';
+  const totalMinutes = Math.ceil(diffMs / 60000);
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const minutes = totalMinutes % 60;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days}d`);
+  if (hours > 0) parts.push(`${hours}h`);
+  if (minutes > 0 || parts.length === 0) parts.push(`${minutes}m`);
+  return `in ${parts.join(' ')}`;
 }
 
 export default function AdminPortal() {
@@ -47,6 +97,36 @@ export default function AdminPortal() {
     isDanger: true,
     onConfirm: () => { },
   });
+
+  // Toast Notification State
+  const [toast, setToast] = useState<{
+    type: 'success' | 'warning' | 'error';
+    title: string;
+    message: string;
+  } | null>(null);
+
+  const showToast = (
+    type: 'success' | 'warning' | 'error',
+    title: string,
+    message: string
+  ) => {
+    setToast({ type, title, message });
+    setTimeout(() => {
+      setToast((prev) => (prev && prev.title === title && prev.message === message ? null : prev));
+    }, 5500);
+  };
+
+  // Candidate Applications Desk States
+  const [appSearch, setAppSearch] = useState('');
+  const [appStatusFilter, setAppStatusFilter] = useState('all');
+  const [selectedApp, setSelectedApp] = useState<any | null>(null);
+  const [actionModal, setActionModal] = useState<{
+    app: any;
+    status: string;
+    notes: string;
+    sendNotification: boolean;
+  } | null>(null);
+  const [updatingAppId, setUpdatingAppId] = useState<string | null>(null);
 
   const triggerConfirm = (
     title: string,
@@ -287,11 +367,38 @@ export default function AdminPortal() {
   });
 
   // Blog Edit Form States
-  const [blogForm, setBlogForm] = useState({
+  const [blogForm, setBlogForm] = useState<{
+    id: string;
+    slug: string;
+    category: string;
+    tags: string;
+    internalLinks: Array<{ type: 'blog' | 'service' | 'product' | 'page' | 'custom'; label_en: string; label_ar?: string; url: string; slug?: string }>;
+    title_en: string;
+    title_ar: string;
+    excerpt_en: string;
+    excerpt_ar: string;
+    content_en: string;
+    content_ar: string;
+    authorName_en: string;
+    authorName_ar: string;
+    authorRole_en: string;
+    authorRole_ar: string;
+    authorInitials: string;
+    status: string;
+    scheduledDate: string;
+    scheduledTime: string;
+    metaTitle_en: string;
+    metaTitle_ar: string;
+    metaKeywords_en: string;
+    metaKeywords_ar: string;
+    metaDescription_en: string;
+    metaDescription_ar: string;
+  }>({
     id: '',
     slug: '',
     category: 'ai',
     tags: '',
+    internalLinks: [],
     title_en: '',
     title_ar: '',
     excerpt_en: '',
@@ -304,6 +411,8 @@ export default function AdminPortal() {
     authorRole_ar: 'مدير المحتوى',
     authorInitials: 'AD',
     status: 'DRAFT',
+    scheduledDate: '',
+    scheduledTime: '',
     metaTitle_en: '',
     metaTitle_ar: '',
     metaKeywords_en: '',
@@ -312,6 +421,12 @@ export default function AdminPortal() {
     metaDescription_ar: '',
   });
   const [blogCoverFile, setBlogCoverFile] = useState<File | null>(null);
+  const [schedulerNow, setSchedulerNow] = useState<number>(() => Date.now());
+  const [blogProducts, setBlogProducts] = useState<any[]>([]);
+  const [interlinkSearch, setInterlinkSearch] = useState('');
+  const [interlinkTypeFilter, setInterlinkTypeFilter] = useState<'all' | 'blog' | 'service' | 'product' | 'page'>('all');
+  const [customInterlinkLabel, setCustomInterlinkLabel] = useState('');
+  const [customInterlinkUrl, setCustomInterlinkUrl] = useState('');
 
   // Career Edit Form States
   const [careerForm, setCareerForm] = useState({
@@ -416,6 +531,38 @@ export default function AdminPortal() {
     }
   }, [token]);
 
+  // Keep scheduled blog countdowns live and auto-refresh when due posts publish
+  useEffect(() => {
+    if (!token || activeTab !== 'blogs') return;
+    const hasScheduled = blogs.some((b) => b.status === 'SCHEDULED');
+    const interval = setInterval(() => {
+      setSchedulerNow(Date.now());
+      if (hasScheduled) {
+        fetch('/api/blogs', { headers: { Authorization: `Bearer ${token}` } })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (Array.isArray(data)) {
+              setBlogs(data);
+            }
+          })
+          .catch(() => {});
+      }
+    }, 15000);
+    return () => clearInterval(interval);
+  }, [token, activeTab, blogs]);
+
+  // Load published products for dynamic blog interlinking & overview analytics
+  useEffect(() => {
+    if (!token || (activeTab !== 'blogs' && activeTab !== 'overview')) return;
+    fetch('/api/products/published')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        const list = Array.isArray(json) ? json : Array.isArray(json?.data) ? json.data : [];
+        setBlogProducts(list);
+      })
+      .catch(() => {});
+  }, [token, activeTab]);
+
   const fetchDashboardData = async () => {
     setDataLoading(true);
     try {
@@ -500,8 +647,78 @@ export default function AdminPortal() {
     setApplications([]);
   };
 
-  // Applications status modifications
-  const updateApplicationStatus = async (id: string, status: string) => {
+  // Applications status modifications + candidate email notification
+  const APP_ACTION_META: Record<
+    string,
+    { label: string; badgeClass: string; btnClass: string; notePlaceholder: string; subjectPrefix: string }
+  > = {
+    pending: {
+      label: 'Pending',
+      badgeClass: 'bg-corematrix-border text-corematrix-textMuted border-corematrix-border',
+      btnClass: 'bg-corematrix-border text-corematrix-textPrimary hover:bg-corematrix-border/80',
+      notePlaceholder: 'Optional note to include in confirmation email...',
+      subjectPrefix: 'Application Received',
+    },
+    review: {
+      label: 'Reviewing',
+      badgeClass: 'bg-slate-800/70 text-slate-300 border-slate-600/30',
+      btnClass: 'bg-slate-700/60 text-slate-200 hover:bg-slate-600/70 border border-slate-600/30',
+      notePlaceholder: 'Optional note (e.g., expected review timeline)...',
+      subjectPrefix: 'Your Application is Under Review',
+    },
+    shortlist: {
+      label: 'Shortlist',
+      badgeClass: 'bg-purple-950/40 text-purple-300 border-purple-500/30',
+      btnClass: 'bg-purple-950/60 text-purple-300 hover:bg-purple-900/60 border border-purple-500/30',
+      notePlaceholder: 'Optional message (e.g., next steps or questions for candidate)...',
+      subjectPrefix: "You've Been Shortlisted!",
+    },
+    interviewed: {
+      label: 'Interview',
+      badgeClass: 'bg-blue-950/40 text-blue-300 border-blue-500/30',
+      btnClass: 'bg-blue-950/60 text-blue-300 hover:bg-blue-900/60 border border-blue-500/30',
+      notePlaceholder: 'Interview date, time, timezone, and meeting link (e.g., Zoom / Google Meet)...',
+      subjectPrefix: 'Interview Stage Update',
+    },
+    selected: {
+      label: 'Selected',
+      badgeClass: 'bg-corematrix-green900/40 text-corematrix-green400 border-corematrix-green700/30',
+      btnClass: 'bg-corematrix-green900/50 text-corematrix-green400 hover:bg-corematrix-green700/50 border border-corematrix-green700/30',
+      notePlaceholder: 'Optional congratulations message or onboarding steps...',
+      subjectPrefix: "Congratulations! You've Been Selected",
+    },
+    offer: {
+      label: 'Selected / Offer',
+      badgeClass: 'bg-corematrix-green900/40 text-corematrix-green400 border-corematrix-green700/30',
+      btnClass: 'bg-corematrix-green900/50 text-corematrix-green400 hover:bg-corematrix-green700/50 border border-corematrix-green700/30',
+      notePlaceholder: 'Offer details, compensation summary, start date, or next steps...',
+      subjectPrefix: 'Offer Update',
+    },
+    reject: {
+      label: 'Reject',
+      badgeClass: 'bg-red-950/40 text-red-400 border-red-500/30',
+      btnClass: 'bg-red-950/50 text-red-400 hover:bg-red-900/50 border border-red-500/30',
+      notePlaceholder: 'Optional respectful feedback or encouragement for future roles...',
+      subjectPrefix: 'Update on Your Application',
+    },
+  };
+
+  const openApplicationActionModal = (app: any, status: string) => {
+    setActionModal({
+      app,
+      status,
+      notes: '',
+      sendNotification: true,
+    });
+  };
+
+  const updateApplicationStatus = async (
+    id: string,
+    status: string,
+    notes?: string,
+    sendNotification = true
+  ) => {
+    setUpdatingAppId(id);
     try {
       const res = await fetch(`/api/applications/${id}/status`, {
         method: 'PUT',
@@ -509,21 +726,59 @@ export default function AdminPortal() {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({
+          status,
+          ...(notes !== undefined ? { notes } : {}),
+          sendNotification,
+        }),
       });
 
-      if (res.ok) {
-        fetchDashboardData();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast('error', 'Update Failed', data.message || 'Could not update application status.');
+        return false;
       }
-    } catch (err) {
+
+      if (selectedApp && selectedApp.id === id && data.application) {
+        setSelectedApp(data.application);
+      }
+
+      const statusLabel = APP_ACTION_META[status]?.label || status;
+      if (data.notification?.sent) {
+        showToast(
+          'success',
+          `Status Updated: ${statusLabel}`,
+          `Candidate notification email sent to ${data.notification.recipient}.`
+        );
+      } else if (sendNotification && data.notification && !data.notification.skipped) {
+        showToast(
+          'warning',
+          `Status Updated: ${statusLabel}`,
+          `Database updated, but email notification failed: ${data.notification.error || 'SMTP error'}.`
+        );
+      } else {
+        showToast(
+          'success',
+          `Status Updated: ${statusLabel}`,
+          'Application status saved (email notification skipped).'
+        );
+      }
+
+      fetchDashboardData();
+      return true;
+    } catch (err: any) {
       console.error('Failed to update status:', err);
+      showToast('error', 'Network Error', err?.message || 'Failed to update candidate status.');
+      return false;
+    } finally {
+      setUpdatingAppId(null);
     }
   };
 
-  const deleteApplication = (id: string) => {
+  const deleteApplication = (id: string, candidateName?: string) => {
     triggerConfirm(
       'Delete Application',
-      'Are you sure you want to delete this job application?',
+      `Are you sure you want to delete ${candidateName ? `${candidateName}'s` : 'this'} job application?`,
       async () => {
         try {
           const res = await fetch(`/api/applications/${id}`, {
@@ -531,10 +786,16 @@ export default function AdminPortal() {
             headers: { Authorization: `Bearer ${token}` },
           });
           if (res.ok) {
+            if (selectedApp?.id === id) setSelectedApp(null);
+            showToast('success', 'Application Deleted', `${candidateName || 'Candidate'} application removed.`);
             fetchDashboardData();
+          } else {
+            const data = await res.json().catch(() => ({}));
+            showToast('error', 'Delete Failed', data.message || 'Could not delete application.');
           }
-        } catch (err) {
+        } catch (err: any) {
           console.error('Failed to delete application:', err);
+          showToast('error', 'Delete Failed', err?.message || 'Network error while deleting.');
         }
       }
     );
@@ -634,9 +895,31 @@ export default function AdminPortal() {
     setFormSuccess(null);
 
     const formData = new FormData();
+    let scheduledAtIso = '';
+
+    if (blogForm.status === 'SCHEDULED') {
+      if (!blogForm.scheduledDate || !blogForm.scheduledTime) {
+        setFormError('Please select both a publish date and time to schedule this blog.');
+        return;
+      }
+      const scheduledLocal = new Date(`${blogForm.scheduledDate}T${blogForm.scheduledTime}`);
+      if (Number.isNaN(scheduledLocal.getTime())) {
+        setFormError('Please enter a valid scheduled date and time.');
+        return;
+      }
+      if (scheduledLocal.getTime() <= Date.now()) {
+        setFormError('Scheduled publish date and time must be in the future.');
+        return;
+      }
+      scheduledAtIso = scheduledLocal.toISOString();
+    }
+
     Object.entries(blogForm).forEach(([key, val]) => {
-      formData.append(key, val);
+      if (key === 'scheduledDate' || key === 'scheduledTime' || key === 'internalLinks') return;
+      formData.append(key, String(val ?? ''));
     });
+    formData.append('internalLinks', JSON.stringify(blogForm.internalLinks || []));
+    formData.append('scheduledAt', scheduledAtIso);
     if (blogCoverFile) {
       formData.append('coverImage', blogCoverFile);
     }
@@ -661,7 +944,13 @@ export default function AdminPortal() {
         throw new Error(data.message || (data.errors && data.errors.join(', ')) || 'Action failed');
       }
 
-      setFormSuccess(editingId ? 'Blog updated successfully!' : 'Blog created successfully!');
+      setFormSuccess(
+        blogForm.status === 'SCHEDULED'
+          ? `Blog scheduled to auto-publish on ${formatScheduledDateTime(scheduledAtIso)}!`
+          : editingId
+            ? 'Blog updated successfully!'
+            : 'Blog created successfully!'
+      );
       setBlogCoverFile(null);
       fetchDashboardData();
       setTimeout(() => setShowFormModal(false), 1500);
@@ -1287,6 +1576,17 @@ export default function AdminPortal() {
               ))}
             </div>
 
+            {/* Dynamic Analytics Charts (matching dashboard wireframe layout) */}
+            <OverviewAnalyticsCharts
+              services={services}
+              serviceCategories={serviceCategories}
+              blogs={blogs}
+              careers={careers}
+              applications={applications}
+              newsletters={newsletters}
+              products={blogProducts}
+            />
+
             {/* Active Applications Review Queue */}
             <div className="rounded-2xl border border-corematrix-border bg-corematrix-card p-6 shadow-xl">
               <div className="flex justify-between items-center mb-6 pb-4 border-b border-corematrix-border">
@@ -1709,6 +2009,7 @@ export default function AdminPortal() {
                     slug: '',
                     category: 'ai',
                     tags: '',
+                    internalLinks: [],
                     title_en: '',
                     title_ar: '',
                     excerpt_en: '',
@@ -1721,6 +2022,8 @@ export default function AdminPortal() {
                     authorRole_ar: 'الرئيس التنفيذي للتكنولوجيا',
                     authorInitials: 'SR',
                     status: 'DRAFT',
+                    scheduledDate: '',
+                    scheduledTime: '',
                     metaTitle_en: '',
                     metaTitle_ar: '',
                     metaKeywords_en: '',
@@ -1757,13 +2060,22 @@ export default function AdminPortal() {
                         <h3 className="font-semibold text-base">{b.title_en}</h3>
                         <p className="text-xs text-corematrix-textSecondary font-light mt-0.5">{b.title_ar}</p>
                       </div>
-                      <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${b.status === 'PUBLISHED'
+                      <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border shrink-0 ${b.status === 'PUBLISHED'
                         ? 'bg-corematrix-green900/30 text-corematrix-green400 border-corematrix-green700/20'
-                        : 'bg-corematrix-border text-corematrix-textMuted border-corematrix-border'
+                        : b.status === 'SCHEDULED'
+                          ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                          : 'bg-corematrix-border text-corematrix-textMuted border-corematrix-border'
                         }`}>
-                        {b.status}
+                        {b.status === 'SCHEDULED' ? '⏱ SCHEDULED' : b.status}
                       </span>
                     </div>
+
+                    {b.status === 'SCHEDULED' && b.scheduledAt && (
+                      <div className="mt-2 inline-flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-300">
+                        <span>Auto-publishes: <strong>{formatScheduledDateTime(b.scheduledAt)}</strong></span>
+                        <span className="text-amber-400/80">({formatCountdown(b.scheduledAt, schedulerNow)})</span>
+                      </div>
+                    )}
 
                     <p className="text-xs text-corematrix-textMuted mt-2 font-light line-clamp-2">{b.excerpt_en}</p>
 
@@ -1772,12 +2084,14 @@ export default function AdminPortal() {
                       <div className="flex gap-2">
                         <button
                           onClick={() => {
+                            const { date: schedDate, time: schedTime } = splitIsoToLocalDateTime(b.scheduledAt);
                             setEditingId(b.id);
                             setBlogForm({
                               id: b.id,
                               slug: b.slug,
                               category: b.category,
                               tags: b.tags ? b.tags.join(', ') : '',
+                              internalLinks: Array.isArray(b.internalLinks) ? b.internalLinks : [],
                               title_en: b.title_en,
                               title_ar: b.title_ar,
                               excerpt_en: b.excerpt_en || '',
@@ -1790,6 +2104,8 @@ export default function AdminPortal() {
                               authorRole_ar: b.authorRole_ar,
                               authorInitials: b.authorInitials,
                               status: b.status,
+                              scheduledDate: schedDate,
+                              scheduledTime: schedTime,
                               metaTitle_en: b.metaTitle_en || '',
                               metaTitle_ar: b.metaTitle_ar || '',
                               metaKeywords_en: b.metaKeywords_en || '',
@@ -1964,99 +2280,245 @@ export default function AdminPortal() {
         )}
 
         {/* CANDIDATE APPLICATIONS TAB */}
-        {activeTab === 'applications' && (
-          <div>
-            <h1 style={{ fontFamily: 'var(--font-display)' }} className="text-3xl font-extrabold uppercase tracking-tight mb-8">
-              Candidate Submissions Desk
-            </h1>
+        {activeTab === 'applications' && (() => {
+          const normalizedQuery = appSearch.trim().toLowerCase();
+          const filteredApplications = applications.filter((app) => {
+            const matchesStatus = appStatusFilter === 'all' || app.status === appStatusFilter;
+            const roleLabel = (app.career?.title_en || 'Speculative Open Application').toLowerCase();
+            const matchesSearch =
+              !normalizedQuery ||
+              (app.candidateName || '').toLowerCase().includes(normalizedQuery) ||
+              (app.candidateEmail || '').toLowerCase().includes(normalizedQuery) ||
+              (app.candidatePhone || '').toLowerCase().includes(normalizedQuery) ||
+              roleLabel.includes(normalizedQuery);
+            return matchesStatus && matchesSearch;
+          });
 
-            {/* List Candidate Applications */}
-            <div className="space-y-6">
-              {applications.map((app) => (
-                <div key={app.id} className="rounded-2xl border border-corematrix-border bg-corematrix-card p-6 shadow-xl hover:border-corematrix-border2 transition">
-                  <div className="flex justify-between items-start pb-4 border-b border-corematrix-border mb-4">
-                    <div>
-                      <h3 className="font-bold text-lg text-corematrix-textPrimary">{app.candidateName}</h3>
-                      <p className="text-xs text-corematrix-textMuted mt-0.5">
-                        Email: <span className="text-corematrix-textSecondary font-medium">{app.candidateEmail}</span> · Phone: {app.candidatePhone || '—'}
-                      </p>
-                      <p className="text-xs text-corematrix-textDim mt-1">
-                        Position: <span className="text-corematrix-green400 font-semibold">{app.career ? app.career.title_en : 'Speculative/Open spec'}</span> · Exp: {app.experience || '—'}
-                      </p>
-                    </div>
+          const statusCounts = applications.reduce((acc: Record<string, number>, app) => {
+            const key = app.status || 'pending';
+            acc[key] = (acc[key] || 0) + 1;
+            return acc;
+          }, {});
 
-                    <div className="flex flex-col items-end gap-2">
-                      <span className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded border ${app.status === 'offer' ? 'bg-corematrix-green900/30 text-corematrix-green400 border-corematrix-green700/20' :
-                        app.status === 'reject' ? 'bg-red-950/20 text-red-400 border-red-500/10' :
-                          app.status === 'interviewed' ? 'bg-blue-950/20 text-blue-400 border-blue-500/10' :
-                            app.status === 'shortlist' ? 'bg-purple-950/20 text-purple-400 border-purple-500/10' :
-                              'bg-corematrix-border text-corematrix-textMuted border-corematrix-border'
-                        }`}>
-                        {app.status}
-                      </span>
-                      <span className="text-[10px] text-corematrix-textDim font-mono">
-                        {new Date(app.createdAt).toLocaleDateString()}
-                      </span>
-                    </div>
-                  </div>
+          const pipelineActions = [
+            { status: 'review', label: 'Reviewing' },
+            { status: 'shortlist', label: 'Shortlist' },
+            { status: 'interviewed', label: 'Interview' },
+            { status: 'offer', label: 'Selected / Offer' },
+            { status: 'reject', label: 'Reject' },
+          ];
 
-                  <div className="mb-4">
-                    <p className="text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider mb-1">Message / Cover Letter</p>
-                    <p className="text-sm text-corematrix-textSecondary font-light leading-relaxed whitespace-pre-line bg-corematrix-card2/50 border border-corematrix-border/50 rounded-xl p-4">{app.message}</p>
-                  </div>
-
-                  {app.resumePath && (
-                    <div className="mb-6 flex items-center gap-2">
-                      <span className="text-lg">📄</span>
-                      <a
-                        href={`${app.resumePath}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-xs text-corematrix-green400 hover:text-corematrix-green300 font-semibold underline"
-                      >
-                        Download Candidate Resume Document
-                      </a>
-                    </div>
-                  )}
-
-                  {/* Workflow Pipeline Action Bar */}
-                  <div className="flex flex-wrap gap-2 pt-4 border-t border-corematrix-border justify-between items-center">
-                    <div className="flex flex-wrap gap-1.5 items-center">
-                      <span className="text-[10px] font-semibold text-corematrix-textMuted uppercase tracking-wider mr-2">Action Pipeline:</span>
-                      {[
-                        { status: 'review', label: 'Reviewing', color: 'bg-corematrix-border text-corematrix-textPrimary hover:bg-corematrix-border/80' },
-                        { status: 'shortlist', label: 'Shortlist', color: 'bg-purple-950/50 text-purple-400 hover:bg-purple-900/30' },
-                        { status: 'interviewed', label: 'Interview', color: 'bg-blue-950/50 text-blue-400 hover:bg-blue-900/30' },
-                        { status: 'offer', label: 'Selected / Offer', color: 'bg-corematrix-green900/40 text-corematrix-green400 hover:bg-corematrix-green700/40' },
-                        { status: 'reject', label: 'Reject', color: 'bg-red-950/40 text-red-400 hover:bg-red-900/40' },
-                      ].map((action) => (
-                        <button
-                          key={action.status}
-                          type="button"
-                          onClick={() => updateApplicationStatus(app.id, action.status)}
-                          className={`px-3 py-1 rounded text-xs font-medium cursor-pointer transition-all ${action.color}`}
-                        >
-                          {action.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <button
-                      onClick={() => deleteApplication(app.id)}
-                      className="text-xs text-red-500 hover:text-red-400 font-bold hover:underline cursor-pointer"
-                    >
-                      Delete Application
-                    </button>
-                  </div>
+          return (
+            <div>
+              <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
+                <div>
+                  <h1 style={{ fontFamily: 'var(--font-display)' }} className="text-3xl font-extrabold uppercase tracking-tight">
+                    Candidate Submissions Desk
+                  </h1>
+                  <p className="text-xs text-corematrix-textMuted mt-1">
+                    Review candidates in one table. Every status action notifies the candidate by email automatically.
+                  </p>
                 </div>
-              ))}
-            </div>
+                <span className="text-xs font-mono text-corematrix-textDim">
+                  Showing {filteredApplications.length} of {applications.length}
+                </span>
+              </div>
 
-            {applications.length === 0 && (
-              <p className="text-center text-corematrix-textMuted py-12">No candidate submissions found in the database console.</p>
-            )}
-          </div>
-        )}
+              {/* Filter Summary Pills */}
+              <div className="flex flex-wrap gap-2 mb-5">
+                {[
+                  { key: 'all', label: 'All', count: applications.length },
+                  { key: 'pending', label: 'Pending', count: statusCounts.pending || 0 },
+                  { key: 'review', label: 'Reviewing', count: statusCounts.review || 0 },
+                  { key: 'shortlist', label: 'Shortlist', count: statusCounts.shortlist || 0 },
+                  { key: 'interviewed', label: 'Interview', count: statusCounts.interviewed || 0 },
+                  { key: 'offer', label: 'Offer / Selected', count: (statusCounts.offer || 0) + (statusCounts.selected || 0) },
+                  { key: 'reject', label: 'Rejected', count: statusCounts.reject || 0 },
+                ].map((pill) => {
+                  const active = appStatusFilter === pill.key;
+                  return (
+                    <button
+                      key={pill.key}
+                      type="button"
+                      onClick={() => setAppStatusFilter(pill.key)}
+                      className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
+                        active
+                          ? 'border-corematrix-green500/60 bg-corematrix-green900/40 text-corematrix-green400'
+                          : 'border-corematrix-border bg-corematrix-card text-corematrix-textSecondary hover:border-corematrix-border2'
+                      }`}
+                    >
+                      <span>{pill.label}</span>
+                      <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono ${active ? 'bg-corematrix-green700/40 text-corematrix-green300' : 'bg-corematrix-card2 text-corematrix-textDim'}`}>
+                        {pill.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Search & Status Dropdown */}
+              <div className="flex flex-col sm:flex-row gap-3 mb-5">
+                <input
+                  type="text"
+                  value={appSearch}
+                  onChange={(e) => setAppSearch(e.target.value)}
+                  placeholder="Search by name, email, phone, or position..."
+                  className="flex-1 rounded-xl border-[1.5px] border-corematrix-border bg-corematrix-card px-4 py-2.5 text-sm text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
+                />
+                <select
+                  value={appStatusFilter}
+                  onChange={(e) => setAppStatusFilter(e.target.value)}
+                  className="sm:w-52 rounded-xl border-[1.5px] border-corematrix-border bg-corematrix-card px-4 py-2.5 text-sm text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="pending">Pending</option>
+                  <option value="review">Reviewing</option>
+                  <option value="shortlist">Shortlist</option>
+                  <option value="interviewed">Interview</option>
+                  <option value="selected">Selected</option>
+                  <option value="offer">Selected / Offer</option>
+                  <option value="reject">Rejected</option>
+                </select>
+              </div>
+
+              {/* Tabular Candidate Applications List */}
+              <div className="rounded-2xl border border-corematrix-border bg-corematrix-card shadow-xl overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse min-w-[1040px]">
+                    <thead>
+                      <tr className="border-b border-corematrix-border bg-corematrix-card2/70 text-[10px] font-bold uppercase tracking-wider text-corematrix-textMuted">
+                        <th className="py-3.5 px-4">Candidate</th>
+                        <th className="py-3.5 px-4">Position / Exp</th>
+                        <th className="py-3.5 px-4">Cover Letter &amp; Resume</th>
+                        <th className="py-3.5 px-4">Status</th>
+                        <th className="py-3.5 px-4">Applied</th>
+                        <th className="py-3.5 px-4 text-right">Actions &amp; Notify</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-corematrix-border/70">
+                      {filteredApplications.map((app) => {
+                        const meta = APP_ACTION_META[app.status] || APP_ACTION_META.pending;
+                        const isBusy = updatingAppId === app.id;
+                        return (
+                          <tr
+                            key={app.id}
+                            className="align-top hover:bg-corematrix-card2/40 transition"
+                          >
+                            {/* Candidate Info */}
+                            <td className="py-4 px-4">
+                              <div className="font-bold text-sm text-corematrix-textPrimary">{app.candidateName}</div>
+                              <div className="text-xs text-corematrix-textSecondary mt-0.5 break-all">{app.candidateEmail}</div>
+                              <div className="text-[11px] text-corematrix-textDim mt-0.5">{app.candidatePhone || 'No phone'}</div>
+                            </td>
+
+                            {/* Position & Experience */}
+                            <td className="py-4 px-4">
+                              <span className="inline-block text-xs font-semibold text-corematrix-green400">
+                                {app.career ? app.career.title_en : 'Speculative / Open'}
+                              </span>
+                              <div className="text-[11px] text-corematrix-textDim mt-1">
+                                Exp: {app.experience || '—'}
+                              </div>
+                            </td>
+
+                            {/* Cover Letter preview & Resume */}
+                            <td className="py-4 px-4 max-w-[260px]">
+                              <p className="text-xs text-corematrix-textSecondary font-light line-clamp-2 leading-relaxed">
+                                {app.message}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-3 mt-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedApp(app)}
+                                  className="text-[11px] font-semibold text-corematrix-textPrimary hover:text-corematrix-green400 underline cursor-pointer"
+                                >
+                                  View Details
+                                </button>
+                                {app.resumePath && (
+                                  <a
+                                    href={`${app.resumePath}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="text-[11px] font-semibold text-corematrix-green400 hover:text-corematrix-green300 underline"
+                                  >
+                                    📄 Resume
+                                  </a>
+                                )}
+                              </div>
+                            </td>
+
+                            {/* Current Status */}
+                            <td className="py-4 px-4 whitespace-nowrap">
+                              <span className={`inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded border ${meta.badgeClass}`}>
+                                {app.status}
+                              </span>
+                              {app.notes && (
+                                <div className="text-[10px] text-corematrix-textDim mt-1.5 max-w-[140px] truncate" title={app.notes}>
+                                  Note: {app.notes}
+                                </div>
+                              )}
+                            </td>
+
+                            {/* Applied Date */}
+                            <td className="py-4 px-4 whitespace-nowrap">
+                              <span className="text-[11px] text-corematrix-textMuted font-mono">
+                                {new Date(app.createdAt).toLocaleDateString()}
+                              </span>
+                            </td>
+
+                            {/* Pipeline Action Buttons */}
+                            <td className="py-4 px-4">
+                              <div className="flex flex-wrap justify-end gap-1.5 max-w-[330px] ml-auto">
+                                {pipelineActions.map((action) => {
+                                  const aMeta = APP_ACTION_META[action.status];
+                                  const isCurrent = app.status === action.status;
+                                  return (
+                                    <button
+                                      key={action.status}
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => openApplicationActionModal(app, action.status)}
+                                      title={isCurrent ? `Already ${action.label} — click to re-notify` : `Move to ${action.label} & notify candidate`}
+                                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer disabled:opacity-50 ${
+                                        isCurrent
+                                          ? 'ring-1 ring-white/40 opacity-85 ' + aMeta.btnClass
+                                          : aMeta.btnClass
+                                      }`}
+                                    >
+                                      {isCurrent ? '✓ ' : ''}
+                                      {action.label}
+                                    </button>
+                                  );
+                                })}
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => deleteApplication(app.id, app.candidateName)}
+                                  title="Delete application"
+                                  className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-red-950/30 text-red-400 hover:bg-red-900/50 border border-red-500/20 transition cursor-pointer disabled:opacity-50"
+                                >
+                                  🗑️ Delete
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {filteredApplications.length === 0 && (
+                  <p className="text-center text-corematrix-textMuted py-12 text-sm">
+                    {applications.length === 0
+                      ? 'No candidate submissions found in the database console.'
+                      : 'No candidates match your current search or status filter.'}
+                  </p>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* SERVICE CATEGORIES PANEL */}
         {activeTab === 'categories' && (
@@ -3616,14 +4078,166 @@ export default function AdminPortal() {
                       <label className="mb-2 block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">Publication Status *</label>
                       <select
                         value={blogForm.status}
-                        onChange={(e) => setBlogForm({ ...blogForm, status: e.target.value })}
+                        onChange={(e) => {
+                          const nextStatus = e.target.value;
+                          if (nextStatus === 'SCHEDULED' && (!blogForm.scheduledDate || !blogForm.scheduledTime)) {
+                            const defaultTarget = new Date(Date.now() + 60 * 60 * 1000);
+                            defaultTarget.setSeconds(0, 0);
+                            setBlogForm({
+                              ...blogForm,
+                              status: nextStatus,
+                              scheduledDate: toLocalDateStr(defaultTarget),
+                              scheduledTime: toLocalTimeStr(defaultTarget),
+                            });
+                          } else {
+                            setBlogForm({ ...blogForm, status: nextStatus });
+                          }
+                        }}
                         className="w-full rounded-xl border-[1.5px] border-corematrix-border bg-corematrix-card2 px-4 py-3 text-sm text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
                       >
                         <option value="DRAFT">DRAFT</option>
+                        <option value="SCHEDULED">SCHEDULED</option>
                         <option value="PUBLISHED">PUBLISHED</option>
                       </select>
                     </div>
                   </div>
+
+                  {/* Dynamic Blog Publish Scheduler */}
+                  {blogForm.status === 'SCHEDULED' && (() => {
+                    const browserTz = (() => {
+                      try {
+                        return Intl.DateTimeFormat().resolvedOptions().timeZone;
+                      } catch {
+                        return 'Local Time';
+                      }
+                    })();
+                    const combinedDate =
+                      blogForm.scheduledDate && blogForm.scheduledTime
+                        ? new Date(`${blogForm.scheduledDate}T${blogForm.scheduledTime}`)
+                        : null;
+                    const isValidDate = combinedDate && !Number.isNaN(combinedDate.getTime());
+                    const isFuture = isValidDate && combinedDate.getTime() > Date.now();
+
+                    const applyPreset = (target: Date) => {
+                      target.setSeconds(0, 0);
+                      setBlogForm({
+                        ...blogForm,
+                        scheduledDate: toLocalDateStr(target),
+                        scheduledTime: toLocalTimeStr(target),
+                      });
+                    };
+
+                    const getNextMondayMorning = () => {
+                      const d = new Date();
+                      const day = d.getDay();
+                      const daysUntilMonday = day === 0 ? 1 : 8 - day;
+                      d.setDate(d.getDate() + daysUntilMonday);
+                      d.setHours(9, 0, 0, 0);
+                      return d;
+                    };
+
+                    return (
+                      <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h4 className="text-xs font-bold uppercase tracking-wider text-amber-400">
+                              Auto-Publish Scheduler
+                            </h4>
+                            <p className="text-[11px] text-corematrix-textMuted mt-0.5">
+                              The blog will remain hidden until this date &amp; time, then publish automatically.
+                            </p>
+                          </div>
+                          <span className="rounded-md border border-corematrix-border bg-corematrix-card2 px-2 py-1 text-[10px] font-mono text-corematrix-textSecondary">
+                            Timezone: {browserTz}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">
+                              Publish Date *
+                            </label>
+                            <input
+                              type="date"
+                              required
+                              min={toLocalDateStr(new Date())}
+                              value={blogForm.scheduledDate}
+                              onChange={(e) => setBlogForm({ ...blogForm, scheduledDate: e.target.value })}
+                              className="w-full rounded-xl border-[1.5px] border-corematrix-border bg-corematrix-card2 px-4 py-2.5 text-sm text-corematrix-textPrimary outline-none focus:border-amber-400 [color-scheme:dark]"
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">
+                              Publish Time *
+                            </label>
+                            <input
+                              type="time"
+                              required
+                              value={blogForm.scheduledTime}
+                              onChange={(e) => setBlogForm({ ...blogForm, scheduledTime: e.target.value })}
+                              className="w-full rounded-xl border-[1.5px] border-corematrix-border bg-corematrix-card2 px-4 py-2.5 text-sm text-corematrix-textPrimary outline-none focus:border-amber-400 [color-scheme:dark]"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[10px] uppercase tracking-wider text-corematrix-textDim mr-1">Quick set:</span>
+                          <button
+                            type="button"
+                            onClick={() => applyPreset(new Date(Date.now() + 15 * 60 * 1000))}
+                            className="rounded-lg border border-corematrix-border bg-corematrix-card2 px-2.5 py-1 text-[11px] font-medium text-corematrix-textSecondary hover:border-amber-400/50 hover:text-amber-300 transition cursor-pointer"
+                          >
+                            +15 min
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => applyPreset(new Date(Date.now() + 60 * 60 * 1000))}
+                            className="rounded-lg border border-corematrix-border bg-corematrix-card2 px-2.5 py-1 text-[11px] font-medium text-corematrix-textSecondary hover:border-amber-400/50 hover:text-amber-300 transition cursor-pointer"
+                          >
+                            +1 hour
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const d = new Date();
+                              d.setDate(d.getDate() + 1);
+                              d.setHours(9, 0, 0, 0);
+                              applyPreset(d);
+                            }}
+                            className="rounded-lg border border-corematrix-border bg-corematrix-card2 px-2.5 py-1 text-[11px] font-medium text-corematrix-textSecondary hover:border-amber-400/50 hover:text-amber-300 transition cursor-pointer"
+                          >
+                            Tomorrow 9:00 AM
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => applyPreset(getNextMondayMorning())}
+                            className="rounded-lg border border-corematrix-border bg-corematrix-card2 px-2.5 py-1 text-[11px] font-medium text-corematrix-textSecondary hover:border-amber-400/50 hover:text-amber-300 transition cursor-pointer"
+                          >
+                            Next Mon 9:00 AM
+                          </button>
+                        </div>
+
+                        {isValidDate && (
+                          <div
+                            className={`rounded-lg border px-3 py-2 text-xs ${
+                              isFuture
+                                ? 'border-corematrix-green700/30 bg-corematrix-green900/20 text-corematrix-green400'
+                                : 'border-red-500/30 bg-red-950/30 text-red-400'
+                            }`}
+                          >
+                            {isFuture ? (
+                              <>
+                                Scheduled for <strong>{formatScheduledDateTime(combinedDate.toISOString())}</strong> ({browserTz}) &middot;{' '}
+                                <span>auto-publishes {formatCountdown(combinedDate.toISOString(), schedulerNow)}</span>
+                              </>
+                            ) : (
+                              <>Please choose a future date and time (selected time has already passed).</>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   <div className="grid grid-cols-2 gap-4">
                     <div>
@@ -3699,22 +4313,262 @@ export default function AdminPortal() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                    <RichTextEditor
-                      label="Article Content (EN) *"
-                      dir="ltr"
-                      value={blogForm.content_en}
-                      onChange={(html) => setBlogForm({ ...blogForm, content_en: html })}
-                      placeholder="Write English article body..."
-                    />
-                    <RichTextEditor
-                      label="Article Content (AR) *"
-                      dir="rtl"
-                      value={blogForm.content_ar}
-                      onChange={(html) => setBlogForm({ ...blogForm, content_ar: html })}
-                      placeholder="اكتب نص المقالة باللغة العربية هنا..."
-                    />
-                  </div>
+                  {(() => {
+                    const sitePageOptions: InternalLinkOption[] = [
+                      { type: 'page', label_en: 'Home', label_ar: 'الرئيسية', url: '/' },
+                      { type: 'page', label_en: 'About Us', label_ar: 'من نحن', url: '/about' },
+                      { type: 'page', label_en: 'All Services', label_ar: 'جميع الخدمات', url: '/services' },
+                      { type: 'page', label_en: 'All Products', label_ar: 'جميع المنتجات', url: '/products' },
+                      { type: 'page', label_en: 'Blog Hub', label_ar: 'المدونة', url: '/blog' },
+                      { type: 'page', label_en: 'Portfolio', label_ar: 'أعمالنا', url: '/portfolio' },
+                      { type: 'page', label_en: 'Careers', label_ar: 'الوظائف', url: '/careers' },
+                      { type: 'page', label_en: 'Contact Us', label_ar: 'تواصل معنا', url: '/contact' },
+                    ];
+
+                    const blogOptions: InternalLinkOption[] = blogs
+                      .filter((b) => b.id !== editingId && b.slug && b.slug !== blogForm.slug)
+                      .map((b) => ({
+                        type: 'blog',
+                        label_en: b.title_en,
+                        label_ar: b.title_ar || b.title_en,
+                        url: `/blog/${b.slug}`,
+                        slug: b.slug,
+                      }));
+
+                    const serviceOptions: InternalLinkOption[] = services
+                      .filter((s) => s.detailSlug)
+                      .map((s) => ({
+                        type: 'service',
+                        label_en: s.title_en,
+                        label_ar: s.title_ar || s.title_en,
+                        url: `/services/${s.detailSlug}`,
+                        slug: s.detailSlug,
+                      }));
+
+                    const productOptions: InternalLinkOption[] = blogProducts
+                      .filter((p) => p.slug)
+                      .map((p) => ({
+                        type: 'product',
+                        label_en: p.title,
+                        label_ar: p.titleAr || p.title,
+                        url: `/products/${p.slug}`,
+                        slug: p.slug,
+                      }));
+
+                    const allLinkOptions: InternalLinkOption[] = [
+                      ...blogOptions,
+                      ...serviceOptions,
+                      ...productOptions,
+                      ...sitePageOptions,
+                    ];
+
+                    const q = interlinkSearch.trim().toLowerCase();
+                    const filteredOptions = allLinkOptions.filter((opt) => {
+                      if (interlinkTypeFilter !== 'all' && opt.type !== interlinkTypeFilter) return false;
+                      if (!q) return true;
+                      return (
+                        opt.label_en.toLowerCase().includes(q) ||
+                        (opt.label_ar || '').toLowerCase().includes(q) ||
+                        opt.url.toLowerCase().includes(q)
+                      );
+                    });
+
+                    const toggleInternalLink = (opt: InternalLinkOption) => {
+                      const exists = blogForm.internalLinks.some((l) => l.url === opt.url);
+                      if (exists) {
+                        setBlogForm({
+                          ...blogForm,
+                          internalLinks: blogForm.internalLinks.filter((l) => l.url !== opt.url),
+                        });
+                      } else {
+                        setBlogForm({
+                          ...blogForm,
+                          internalLinks: [
+                            ...blogForm.internalLinks,
+                            {
+                              type: opt.type,
+                              label_en: opt.label_en,
+                              label_ar: opt.label_ar || opt.label_en,
+                              url: opt.url,
+                              ...(opt.slug ? { slug: opt.slug } : {}),
+                            },
+                          ],
+                        });
+                      }
+                    };
+
+                    const addCustomInterlink = () => {
+                      const label = customInterlinkLabel.trim();
+                      const url = customInterlinkUrl.trim();
+                      if (!label || !url) return;
+                      if (blogForm.internalLinks.some((l) => l.url === url)) return;
+                      setBlogForm({
+                        ...blogForm,
+                        internalLinks: [
+                          ...blogForm.internalLinks,
+                          { type: 'custom', label_en: label, label_ar: label, url },
+                        ],
+                      });
+                      setCustomInterlinkLabel('');
+                      setCustomInterlinkUrl('');
+                    };
+
+                    return (
+                      <>
+                        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                          <RichTextEditor
+                            label="Article Content (EN) *"
+                            dir="ltr"
+                            value={blogForm.content_en}
+                            onChange={(html) => setBlogForm({ ...blogForm, content_en: html })}
+                            placeholder="Write English article body..."
+                            internalLinks={allLinkOptions}
+                          />
+                          <RichTextEditor
+                            label="Article Content (AR) *"
+                            dir="rtl"
+                            value={blogForm.content_ar}
+                            onChange={(html) => setBlogForm({ ...blogForm, content_ar: html })}
+                            placeholder="اكتب نص المقالة باللغة العربية هنا..."
+                            internalLinks={allLinkOptions}
+                          />
+                        </div>
+
+                        {/* Dynamic Interlinking & Related Content Section */}
+                        <div className="rounded-xl border border-corematrix-green700/30 bg-corematrix-card2/50 p-4 space-y-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <h4 className="text-xs font-bold uppercase tracking-wider text-corematrix-green400">
+                                🔗 Blog Interlinking &amp; Related Content
+                              </h4>
+                              <p className="text-[11px] text-corematrix-textMuted mt-0.5">
+                                Use the editor&apos;s <strong>Link</strong> button for inline text links, or select related blogs, services &amp; products below to display at the bottom of this article.
+                              </p>
+                            </div>
+                            <span className="rounded-full border border-corematrix-green700/30 bg-corematrix-green900/30 px-2.5 py-0.5 text-[10px] font-bold text-corematrix-green400">
+                              {blogForm.internalLinks.length} linked
+                            </span>
+                          </div>
+
+                          {/* Selected Interlinks Chips */}
+                          {blogForm.internalLinks.length > 0 && (
+                            <div className="flex flex-wrap gap-2">
+                              {blogForm.internalLinks.map((link) => (
+                                <span
+                                  key={link.url}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-corematrix-green700/40 bg-corematrix-green900/25 px-2.5 py-1 text-[11px] text-corematrix-textPrimary"
+                                >
+                                  <span className="text-[9px] font-bold uppercase text-corematrix-green400">{link.type}</span>
+                                  <span className="max-w-[200px] truncate">{link.label_en}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setBlogForm({
+                                        ...blogForm,
+                                        internalLinks: blogForm.internalLinks.filter((l) => l.url !== link.url),
+                                      })
+                                    }
+                                    className="text-corematrix-textDim hover:text-red-400 cursor-pointer ml-0.5"
+                                    aria-label={`Remove ${link.label_en}`}
+                                  >
+                                    ✕
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Search & Filter Picker */}
+                          <div className="flex flex-wrap gap-2">
+                            <input
+                              type="text"
+                              value={interlinkSearch}
+                              onChange={(e) => setInterlinkSearch(e.target.value)}
+                              placeholder="Search blogs, services, products, or pages to link..."
+                              className="flex-1 min-w-[200px] rounded-lg border border-corematrix-border bg-corematrix-card px-3 py-2 text-xs text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
+                            />
+                            <select
+                              value={interlinkTypeFilter}
+                              onChange={(e) => setInterlinkTypeFilter(e.target.value as any)}
+                              className="rounded-lg border border-corematrix-border bg-corematrix-card px-3 py-2 text-xs text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
+                            >
+                              <option value="all">All ({allLinkOptions.length})</option>
+                              <option value="blog">Blogs ({blogOptions.length})</option>
+                              <option value="service">Services ({serviceOptions.length})</option>
+                              <option value="product">Products ({productOptions.length})</option>
+                              <option value="page">Site Pages ({sitePageOptions.length})</option>
+                            </select>
+                          </div>
+
+                          <div className="max-h-44 overflow-y-auto rounded-lg border border-corematrix-border bg-corematrix-card divide-y divide-corematrix-border/50">
+                            {filteredOptions.slice(0, 50).map((opt) => {
+                              const isAdded = blogForm.internalLinks.some((l) => l.url === opt.url);
+                              return (
+                                <button
+                                  key={`${opt.type}-${opt.url}`}
+                                  type="button"
+                                  onClick={() => toggleInternalLink(opt)}
+                                  className={`w-full flex items-center justify-between gap-3 px-3 py-2 text-left transition cursor-pointer ${
+                                    isAdded ? 'bg-corematrix-green900/20' : 'hover:bg-corematrix-card2'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-medium text-corematrix-textPrimary truncate">{opt.label_en}</div>
+                                    <div className="text-[10px] font-mono text-corematrix-textDim truncate">{opt.url}</div>
+                                  </div>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <span className="rounded border border-corematrix-border px-1.5 py-0.5 text-[9px] font-bold uppercase text-corematrix-textMuted">
+                                      {opt.type}
+                                    </span>
+                                    <span
+                                      className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                        isAdded
+                                          ? 'bg-corematrix-green700 text-white'
+                                          : 'bg-corematrix-card2 text-corematrix-green400 border border-corematrix-green700/30'
+                                      }`}
+                                    >
+                                      {isAdded ? '✓ Added' : '+ Add'}
+                                    </span>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                            {filteredOptions.length === 0 && (
+                              <p className="py-4 text-center text-[11px] text-corematrix-textDim">
+                                No matching pages found.
+                              </p>
+                            )}
+                          </div>
+
+                          {/* Custom Link Adder */}
+                          <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-corematrix-border/60">
+                            <input
+                              type="text"
+                              value={customInterlinkLabel}
+                              onChange={(e) => setCustomInterlinkLabel(e.target.value)}
+                              placeholder="Custom link label"
+                              className="sm:w-1/3 rounded-lg border border-corematrix-border bg-corematrix-card px-3 py-1.5 text-xs text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
+                            />
+                            <input
+                              type="text"
+                              value={customInterlinkUrl}
+                              onChange={(e) => setCustomInterlinkUrl(e.target.value)}
+                              placeholder="/path or https://..."
+                              className="flex-1 rounded-lg border border-corematrix-border bg-corematrix-card px-3 py-1.5 text-xs text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
+                            />
+                            <button
+                              type="button"
+                              onClick={addCustomInterlink}
+                              disabled={!customInterlinkLabel.trim() || !customInterlinkUrl.trim()}
+                              className="rounded-lg border border-corematrix-green700/40 bg-corematrix-green900/30 px-3.5 py-1.5 text-xs font-semibold text-corematrix-green400 hover:bg-corematrix-green700/40 disabled:opacity-40 cursor-pointer"
+                            >
+                              + Custom Link
+                            </button>
+                          </div>
+                        </div>
+                      </>
+                    );
+                  })()}
 
                   <div className="grid grid-cols-3 gap-4 border-t border-corematrix-border pt-4">
                     <div>
@@ -3816,9 +4670,21 @@ export default function AdminPortal() {
 
                   <button
                     type="submit"
-                    className="w-full rounded-xl bg-corematrix-green700 px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-corematrix-green500 shadow-lg cursor-pointer"
+                    className={`w-full rounded-xl px-6 py-3.5 text-sm font-semibold text-white transition shadow-lg cursor-pointer ${
+                      blogForm.status === 'SCHEDULED'
+                        ? 'bg-amber-600 hover:bg-amber-500'
+                        : 'bg-corematrix-green700 hover:bg-corematrix-green500'
+                    }`}
                   >
-                    {editingId ? 'Update Blog Post' : 'Publish Blog Post'}
+                    {blogForm.status === 'SCHEDULED'
+                      ? editingId
+                        ? 'Update Scheduled Blog Post'
+                        : 'Schedule Blog Post'
+                      : editingId
+                        ? 'Update Blog Post'
+                        : blogForm.status === 'DRAFT'
+                          ? 'Save Draft'
+                          : 'Publish Blog Post'}
                   </button>
                 </form>
               )}
@@ -4847,6 +5713,260 @@ export default function AdminPortal() {
         )}
 
       </main>
+
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          className={`fixed top-5 right-5 z-[100] max-w-sm rounded-xl border px-4 py-3.5 shadow-2xl backdrop-blur-md transition-all ${
+            toast.type === 'success'
+              ? 'border-corematrix-green700/50 bg-[#0b1f18]/95 text-corematrix-green300'
+              : toast.type === 'warning'
+                ? 'border-amber-500/40 bg-[#231907]/95 text-amber-300'
+                : 'border-red-500/40 bg-[#230b0e]/95 text-red-300'
+          }`}
+          role="status"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider">{toast.title}</div>
+              <div className="text-xs opacity-90 mt-1 leading-relaxed">{toast.message}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="text-xs opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+              aria-label="Dismiss notification"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Candidate Application Details Modal */}
+      {selectedApp && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setSelectedApp(null)}
+        >
+          <div
+            className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-2xl border border-corematrix-border bg-corematrix-card p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4 pb-4 border-b border-corematrix-border">
+              <div>
+                <h2 className="text-xl font-bold text-corematrix-textPrimary">{selectedApp.candidateName}</h2>
+                <p className="text-xs text-corematrix-textMuted mt-1">
+                  {selectedApp.candidateEmail} · {selectedApp.candidatePhone || 'No phone provided'}
+                </p>
+                <p className="text-xs text-corematrix-textDim mt-1">
+                  Position: <span className="text-corematrix-green400 font-semibold">{selectedApp.career ? selectedApp.career.title_en : 'Speculative / Open Application'}</span> · Exp: {selectedApp.experience || '—'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded border ${(APP_ACTION_META[selectedApp.status] || APP_ACTION_META.pending).badgeClass}`}>
+                  {selectedApp.status}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedApp(null)}
+                  className="rounded-lg border border-corematrix-border px-2.5 py-1 text-xs text-corematrix-textMuted hover:text-white cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              {(selectedApp.portfolio || selectedApp.github) && (
+                <div className="flex flex-wrap gap-3 text-xs">
+                  {selectedApp.portfolio && (
+                    <a href={selectedApp.portfolio} target="_blank" rel="noreferrer" className="text-corematrix-green400 underline">
+                      🌐 Portfolio
+                    </a>
+                  )}
+                  {selectedApp.github && (
+                    <a href={selectedApp.github} target="_blank" rel="noreferrer" className="text-corematrix-green400 underline">
+                      💻 GitHub
+                    </a>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-corematrix-textMuted mb-1.5">Message / Cover Letter</p>
+                <div className="rounded-xl border border-corematrix-border bg-corematrix-card2/60 p-4 text-sm text-corematrix-textSecondary font-light leading-relaxed whitespace-pre-line">
+                  {selectedApp.message}
+                </div>
+              </div>
+
+              {selectedApp.notes && (
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-corematrix-textMuted mb-1.5">Last Hiring Team Note</p>
+                  <div className="rounded-xl border border-corematrix-green700/30 bg-corematrix-green900/15 p-3.5 text-xs text-corematrix-textSecondary whitespace-pre-line">
+                    {selectedApp.notes}
+                  </div>
+                </div>
+              )}
+
+              {selectedApp.resumePath && (
+                <div>
+                  <a
+                    href={`${selectedApp.resumePath}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-2 rounded-lg border border-corematrix-green700/30 bg-corematrix-green900/20 px-3.5 py-2 text-xs font-semibold text-corematrix-green400 hover:bg-corematrix-green900/35 transition"
+                  >
+                    <span>📄</span> Download Candidate Resume Document
+                  </a>
+                </div>
+              )}
+
+              <div className="pt-4 border-t border-corematrix-border flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {['review', 'shortlist', 'interviewed', 'offer', 'reject'].map((st) => {
+                    const meta = APP_ACTION_META[st];
+                    return (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => openApplicationActionModal(selectedApp, st)}
+                        className={`px-3 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${meta.btnClass}`}
+                      >
+                        {selectedApp.status === st ? '✓ ' : ''}
+                        {meta.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => deleteApplication(selectedApp.id, selectedApp.candidateName)}
+                  className="text-xs font-bold text-red-400 hover:text-red-300 hover:underline cursor-pointer"
+                >
+                  Delete Application
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Action & Candidate Notification Modal */}
+      {actionModal && (() => {
+        const meta = APP_ACTION_META[actionModal.status] || APP_ACTION_META.review;
+        const roleTitle = actionModal.app.career?.title_en || 'Open / Speculative Application';
+        const isSubmitting = updatingAppId === actionModal.app.id;
+
+        return (
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+            onClick={() => !isSubmitting && setActionModal(null)}
+          >
+            <div
+              className="w-full max-w-lg rounded-2xl border border-corematrix-border bg-corematrix-card p-6 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3 pb-4 border-b border-corematrix-border">
+                <div>
+                  <h3 className="text-lg font-bold text-corematrix-textPrimary">
+                    Move to {meta.label}
+                  </h3>
+                  <p className="text-xs text-corematrix-textMuted mt-1">
+                    {actionModal.app.candidateName} &middot; <span className="text-corematrix-textSecondary">{actionModal.app.candidateEmail}</span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => setActionModal(null)}
+                  className="rounded-lg border border-corematrix-border px-2.5 py-1 text-xs text-corematrix-textMuted hover:text-white cursor-pointer disabled:opacity-50"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const ok = await updateApplicationStatus(
+                    actionModal.app.id,
+                    actionModal.status,
+                    actionModal.notes,
+                    actionModal.sendNotification
+                  );
+                  if (ok) {
+                    setActionModal(null);
+                  }
+                }}
+                className="mt-4 space-y-4"
+              >
+                <div className="flex items-center gap-2 text-xs">
+                  <span className={`px-2 py-0.5 rounded border uppercase font-bold text-[10px] ${(APP_ACTION_META[actionModal.app.status] || APP_ACTION_META.pending).badgeClass}`}>
+                    {actionModal.app.status}
+                  </span>
+                  <span className="text-corematrix-textDim">→</span>
+                  <span className={`px-2 py-0.5 rounded border uppercase font-bold text-[10px] ${meta.badgeClass}`}>
+                    {actionModal.status}
+                  </span>
+                </div>
+
+                <label className="flex items-start gap-2.5 rounded-xl border border-corematrix-border bg-corematrix-card2/60 p-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={actionModal.sendNotification}
+                    onChange={(e) => setActionModal({ ...actionModal, sendNotification: e.target.checked })}
+                    className="mt-0.5 accent-emerald-500"
+                  />
+                  <div className="text-xs">
+                    <div className="font-semibold text-corematrix-textPrimary">Send email notification to candidate</div>
+                    {actionModal.sendNotification && (
+                      <div className="text-[11px] text-corematrix-textMuted mt-0.5">
+                        Subject: <span className="text-corematrix-textSecondary">{meta.subjectPrefix} — {roleTitle} | Corematrix</span>
+                      </div>
+                    )}
+                  </div>
+                </label>
+
+                <div>
+                  <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-corematrix-textMuted">
+                    {actionModal.sendNotification ? 'Optional Message / Details (Included in Email)' : 'Internal Note (Optional)'}
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={actionModal.notes}
+                    onChange={(e) => setActionModal({ ...actionModal, notes: e.target.value })}
+                    placeholder={meta.notePlaceholder}
+                    className="w-full rounded-xl border-[1.5px] border-corematrix-border bg-corematrix-card2 px-3.5 py-2.5 text-sm text-corematrix-textPrimary outline-none focus:border-corematrix-green700 resize-none"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => setActionModal(null)}
+                    className="rounded-xl border border-corematrix-border px-4 py-2 text-xs font-semibold text-corematrix-textSecondary hover:text-white cursor-pointer disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="rounded-xl bg-corematrix-green700 px-5 py-2 text-xs font-semibold text-white hover:bg-corematrix-green500 transition cursor-pointer disabled:opacity-60"
+                  >
+                    {isSubmitting
+                      ? 'Updating...'
+                      : actionModal.sendNotification
+                        ? 'Update & Notify Candidate'
+                        : 'Update Status Only'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Custom Confirmation Dialog */}
       <ConfirmDialog

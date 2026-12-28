@@ -6,12 +6,21 @@ const API_BASE =
     ? apiEndpoint('/api/blogs')
     : '/api/blogs';
 
+export interface InternalLinkItem {
+  type: 'blog' | 'service' | 'product' | 'page' | 'custom';
+  label_en: string;
+  label_ar?: string;
+  url: string;
+  slug?: string;
+}
+
 export interface BlogDetail {
   id: string;
   slug: string;
   category: string;
   coverImage?: string | null;
   tags: string[];
+  internalLinks?: InternalLinkItem[];
   title_en: string;
   title_ar: string;
   excerpt_en?: string | null;

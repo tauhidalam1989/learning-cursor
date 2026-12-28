@@ -29,14 +29,25 @@ export function DynamicBlogDetailClient({ post }: DynamicBlogDetailProps) {
   useEffect(() => {
     async function loadRelated() {
       const all = await getAllDbPosts(language);
-      const filtered = all
-        .filter((p) => p.slug !== post.slug)
-        .filter((p) => p.category === post.category)
-        .slice(0, 3);
-      setRelatedPosts(filtered);
+      const manualBlogSlugs = (post.internalLinks || [])
+        .filter((l) => l.type === 'blog' && l.slug)
+        .map((l) => l.slug as string);
+
+      const manualMatches = manualBlogSlugs
+        .map((slug) => all.find((p) => p.slug === slug))
+        .filter((p): p is BlogPost => Boolean(p && p.slug !== post.slug));
+
+      const sameCategory = all
+        .filter((p) => p.slug !== post.slug && !manualBlogSlugs.includes(p.slug))
+        .filter((p) => p.category === post.category);
+
+      const combined = [...manualMatches, ...sameCategory].slice(0, 3);
+      setRelatedPosts(combined);
     }
     loadRelated();
-  }, [language, post.slug, post.category]);
+  }, [language, post.slug, post.category, post.internalLinks]);
+
+  const relatedResourceLinks = (post.internalLinks || []).filter((l) => l.type !== 'blog' && l.url);
 
   return (
     <article
@@ -175,9 +186,47 @@ export function DynamicBlogDetailClient({ post }: DynamicBlogDetailProps) {
           {/* <div className="rounded-3xl bg-corematrix-bg1/40 border border-corematrix-border2 px-5 sm:px-8 py-8 sm:py-10 shadow-lg"> */}
           <div className="rounded-3xl bg-corematrix-bg1/40 px-5 sm:px-8 py-8 sm:py-10 shadow-lg">
             <div
-              className="prose max-w-none dark:prose-invert text-corematrix-textSecondary leading-relaxed text-base sm:text-lg font-light space-y-6"
+              className="prose max-w-none dark:prose-invert prose-a:text-corematrix-green400 prose-a:underline prose-a:underline-offset-2 hover:prose-a:text-corematrix-green300 text-corematrix-textSecondary leading-relaxed text-base sm:text-lg font-light space-y-6"
               dangerouslySetInnerHTML={{ __html: content }}
             />
+
+            {/* Admin-selected Internal Links (Services / Products / Pages) */}
+            {relatedResourceLinks.length > 0 && (
+              <div className="mt-10 rounded-2xl border border-corematrix-green700/25 bg-corematrix-card2/60 p-5 sm:p-6">
+                <p className="text-xs font-bold uppercase tracking-[0.16em] text-corematrix-green400 mb-3">
+                  {t('Explore Related Solutions', 'استكشف الحلول ذات الصلة')}
+                </p>
+                <div className="flex flex-wrap gap-2.5">
+                  {relatedResourceLinks.map((link) => {
+                    const label = language === 'ar' ? (link.label_ar || link.label_en) : link.label_en;
+                    const isExternal = /^https?:\/\//i.test(link.url);
+                    return isExternal ? (
+                      <a
+                        key={`${link.type}-${link.url}`}
+                        href={link.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-2 rounded-xl border border-corematrix-border bg-corematrix-bg2 px-3.5 py-2 text-xs sm:text-sm font-medium text-corematrix-textPrimary hover:border-corematrix-green500/60 hover:text-corematrix-green400 transition"
+                      >
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-corematrix-green400/80">{link.type}</span>
+                        <span>{label}</span>
+                        <span aria-hidden>↗</span>
+                      </a>
+                    ) : (
+                      <Link
+                        key={`${link.type}-${link.url}`}
+                        href={link.url}
+                        className="inline-flex items-center gap-2 rounded-xl border border-corematrix-border bg-corematrix-bg2 px-3.5 py-2 text-xs sm:text-sm font-medium text-corematrix-textPrimary hover:border-corematrix-green500/60 hover:text-corematrix-green400 transition"
+                      >
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-corematrix-green400/80">{link.type}</span>
+                        <span>{label}</span>
+                        <span aria-hidden>{language === 'ar' ? '←' : '→'}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Tags + Share */}
             <div className="mt-10 border-t border-corematrix-border pt-6 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
