@@ -23,7 +23,7 @@ export function organizationJsonLd(overrides?: {
       postalCode: '12791',
       addressCountry: 'SA',
     },
-    sameAs: [siteConfig.linkedin, siteConfig.twitter, siteConfig.github],
+    sameAs: [siteConfig.linkedin, siteConfig.instagram, siteConfig.facebook, siteConfig.github],
     description: 'AI-first IT services and consulting company delivering custom AI products, full-stack web apps, SaaS platforms, and dedicated development teams.',
     foundingDate: '2019',
     numberOfEmployees: 25,

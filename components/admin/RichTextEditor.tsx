@@ -1,6 +1,6 @@
 'use client';
 
-import { useEditor, EditorContent } from '@tiptap/react';
+import { useEditor, EditorContent, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { TextStyle } from '@tiptap/extension-text-style';
 import { Color } from '@tiptap/extension-color';
@@ -10,6 +10,7 @@ import Image from '@tiptap/extension-image';
 import Link from '@tiptap/extension-link';
 import TextAlign from '@tiptap/extension-text-align';
 import { useEffect, useRef, useCallback, useState, useMemo } from 'react';
+import { applyAutoInterlinks } from '@/lib/autoInterlink';
 
 export interface InternalLinkOption {
   type: 'blog' | 'service' | 'product' | 'page';
@@ -27,6 +28,8 @@ interface RichTextEditorProps {
   dir?: 'ltr' | 'rtl';
   label?: string;
   internalLinks?: InternalLinkOption[];
+  autoInterlinkOnPaste?: boolean;
+  onAutoInterlink?: (matched: InternalLinkOption[], count: number) => void;
 }
 
 const FONT_COLORS = [
@@ -56,9 +59,28 @@ export function RichTextEditor({
   dir = 'ltr',
   label,
   internalLinks = [],
+  autoInterlinkOnPaste = true,
+  onAutoInterlink,
 }: RichTextEditorProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const editorRef = useRef<Editor | null>(null);
+  const internalLinksRef = useRef<InternalLinkOption[]>(internalLinks);
+  const onAutoInterlinkRef = useRef(onAutoInterlink);
+  const onChangeRef = useRef(onChange);
+  const [autoLinkBadge, setAutoLinkBadge] = useState<string | null>(null);
   const [showLinkPicker, setShowLinkPicker] = useState(false);
+
+  useEffect(() => {
+    internalLinksRef.current = internalLinks;
+  }, [internalLinks]);
+
+  useEffect(() => {
+    onAutoInterlinkRef.current = onAutoInterlink;
+  }, [onAutoInterlink]);
+
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
   const [linkMode, setLinkMode] = useState<'internal' | 'custom'>('internal');
   const [linkSearch, setLinkSearch] = useState('');
   const [linkTypeFilter, setLinkTypeFilter] = useState<'all' | 'blog' | 'service' | 'product' | 'page'>('all');
@@ -88,6 +110,40 @@ export function RichTextEditor({
         class: 'prose prose-invert max-w-none min-h-[220px] p-4 outline-none text-corematrix-textPrimary',
         dir,
       },
+      handlePaste: (_view, event) => {
+        if (!autoInterlinkOnPaste || internalLinksRef.current.length === 0) {
+          return false;
+        }
+        const pastedText =
+          event.clipboardData?.getData('text/plain') ||
+          event.clipboardData?.getData('text/html') ||
+          '';
+        if (pastedText.length < 80) {
+          return false;
+        }
+        // Let TipTap insert pasted content first, then safely apply automatic internal links
+        setTimeout(() => {
+          const activeEditor = editorRef.current;
+          if (!activeEditor) return;
+          const currentHtml = activeEditor.getHTML();
+          const result = applyAutoInterlinks(currentHtml, internalLinksRef.current, {
+            maxLinks: 6,
+            dir,
+          });
+          if (result.linksInserted > 0 && result.html !== currentHtml) {
+            activeEditor.commands.setContent(result.html, { emitUpdate: false });
+            onChangeRef.current(result.html);
+            setAutoLinkBadge(`Auto-linked ${result.linksInserted} site ${result.linksInserted === 1 ? 'resource' : 'resources'}`);
+            setTimeout(() => setAutoLinkBadge(null), 5000);
+            const matchedOptions = result.matchedResources.filter(
+              (r): r is InternalLinkOption =>
+                r.type === 'blog' || r.type === 'service' || r.type === 'product' || r.type === 'page'
+            );
+            onAutoInterlinkRef.current?.(matchedOptions, result.linksInserted);
+          }
+        }, 80);
+        return false;
+      },
     },
     onUpdate({ editor }) {
       onChange(editor.getHTML());
@@ -96,6 +152,7 @@ export function RichTextEditor({
 
   // Sync external value changes (e.g. when editing an existing post)
   useEffect(() => {
+    editorRef.current = editor ?? null;
     if (editor && value !== editor.getHTML()) {
       editor.commands.setContent(value || '', { emitUpdate: false });
     }
@@ -215,9 +272,16 @@ export function RichTextEditor({
   return (
     <div className="flex flex-col gap-1">
       {label && (
-        <label className="mb-1 block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">
-          {label}
-        </label>
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <label className="block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">
+            {label}
+          </label>
+          {autoLinkBadge && (
+            <span className="rounded-full border border-corematrix-green500/40 bg-corematrix-green900/50 px-2 py-0.5 text-[10px] font-semibold text-corematrix-green300">
+              🔗 {autoLinkBadge}
+            </span>
+          )}
+        </div>
       )}
 
       {/* Toolbar */}

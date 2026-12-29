@@ -4,6 +4,8 @@ import { useState, useEffect } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { RichTextEditor, type InternalLinkOption } from '@/components/admin/RichTextEditor';
+import { parseBlogContent, autoFormatBlogHtml } from '@/lib/blogParser';
+import { applyAutoInterlinks } from '@/lib/autoInterlink';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import ClientPartnerAdminManager from '@/components/admin/ClientPartnerAdminManager';
 import ProductCategoryAdminManager from '@/components/admin/ProductCategoryAdminManager';
@@ -405,11 +407,11 @@ export default function AdminPortal() {
     excerpt_ar: '',
     content_en: '',
     content_ar: '',
-    authorName_en: 'Admin',
-    authorName_ar: 'المشرف',
-    authorRole_en: 'Content Manager',
-    authorRole_ar: 'مدير المحتوى',
-    authorInitials: 'AD',
+    authorName_en: 'Corematrix Officials',
+    authorName_ar: 'كور ماتريكس الرسمي',
+    authorRole_en: 'Content Writer',
+    authorRole_ar: 'كاتب محتوى',
+    authorInitials: 'CO',
     status: 'DRAFT',
     scheduledDate: '',
     scheduledTime: '',
@@ -423,7 +425,47 @@ export default function AdminPortal() {
   const [blogCoverFile, setBlogCoverFile] = useState<File | null>(null);
   const [schedulerNow, setSchedulerNow] = useState<number>(() => Date.now());
   const [blogProducts, setBlogProducts] = useState<any[]>([]);
+  const [blogCategories, setBlogCategories] = useState<Array<{ id: string; slug: string; name_en: string; name_ar: string; order?: number }>>([]);
+  const [showBlogCatModal, setShowBlogCatModal] = useState(false);
+  const [blogCatForm, setBlogCatForm] = useState<{ id: string; name_en: string; name_ar: string; slug: string }>({
+    id: '',
+    name_en: '',
+    name_ar: '',
+    slug: '',
+  });
+  const [blogCatSaving, setBlogCatSaving] = useState(false);
+  const [blogCatError, setBlogCatError] = useState<string | null>(null);
+  const [blogSlugTouched, setBlogSlugTouched] = useState(false);
+  const [formModalMaximized, setFormModalMaximized] = useState(false);
+  const [formModalSize, setFormModalSize] = useState<{ width: number; height: number } | null>(null);
   const [interlinkSearch, setInterlinkSearch] = useState('');
+
+  const startFormModalResize = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const modalEl = e.currentTarget.closest('[data-form-modal="true"]') as HTMLElement | null;
+    if (!modalEl) return;
+    const rect = modalEl.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startW = rect.width;
+    const startH = rect.height;
+    setFormModalMaximized(false);
+
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      const nextW = Math.min(Math.max(startW + (moveEvent.clientX - startX) * 2, 520), window.innerWidth - 24);
+      const nextH = Math.min(Math.max(startH + (moveEvent.clientY - startY) * 2, 420), window.innerHeight - 24);
+      setFormModalSize({ width: nextW, height: nextH });
+    };
+
+    const onMouseUp = () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  };
   const [interlinkTypeFilter, setInterlinkTypeFilter] = useState<'all' | 'blog' | 'service' | 'product' | 'page'>('all');
   const [customInterlinkLabel, setCustomInterlinkLabel] = useState('');
   const [customInterlinkUrl, setCustomInterlinkUrl] = useState('');
@@ -562,6 +604,94 @@ export default function AdminPortal() {
       })
       .catch(() => {});
   }, [token, activeTab]);
+
+  // Load dynamic blog categories
+  const fetchBlogCategories = async () => {
+    try {
+      const res = await fetch('/api/blog-categories');
+      if (res.ok) {
+        const json = await res.json();
+        const list = Array.isArray(json) ? json : Array.isArray(json?.data) ? json.data : [];
+        setBlogCategories(list);
+      }
+    } catch {
+      // leave existing state on error
+    }
+  };
+
+  useEffect(() => {
+    if (!token) return;
+    fetchBlogCategories();
+  }, [token]);
+
+  const handleBlogCategorySave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBlogCatError(null);
+    if (!blogCatForm.name_en.trim()) {
+      setBlogCatError('English category name is required.');
+      return;
+    }
+    setBlogCatSaving(true);
+    try {
+      const isEdit = Boolean(blogCatForm.id);
+      const endpoint = isEdit ? `/api/blog-categories/${blogCatForm.id}` : '/api/blog-categories';
+      const method = isEdit ? 'PUT' : 'POST';
+      const res = await fetch(endpoint, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          name_en: blogCatForm.name_en.trim(),
+          name_ar: blogCatForm.name_ar.trim() || blogCatForm.name_en.trim(),
+          slug: blogCatForm.slug.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || 'Failed to save blog category.');
+      }
+      await fetchBlogCategories();
+      if (!isEdit && data.category?.slug) {
+        setBlogForm((prev) => ({ ...prev, category: data.category.slug }));
+      }
+      showToast(
+        'success',
+        isEdit ? 'Category Updated' : 'Category Created',
+        `"${blogCatForm.name_en.trim()}" saved successfully.`
+      );
+      setBlogCatForm({ id: '', name_en: '', name_ar: '', slug: '' });
+    } catch (err: any) {
+      setBlogCatError(err?.message || 'Failed to save blog category.');
+    } finally {
+      setBlogCatSaving(false);
+    }
+  };
+
+  const handleBlogCategoryDelete = (cat: { id: string; slug: string; name_en: string }) => {
+    triggerConfirm(
+      'Delete Blog Category',
+      `Are you sure you want to delete "${cat.name_en}"? Existing blogs with this category will keep their slug.`,
+      async () => {
+        try {
+          const res = await fetch(`/api/blog-categories/${cat.id}`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (res.ok) {
+            await fetchBlogCategories();
+            showToast('success', 'Category Deleted', `"${cat.name_en}" removed.`);
+          } else {
+            const data = await res.json().catch(() => ({}));
+            showToast('error', 'Delete Failed', data.message || 'Could not delete category.');
+          }
+        } catch (err: any) {
+          showToast('error', 'Delete Failed', err?.message || 'Network error.');
+        }
+      }
+    );
+  };
 
   const fetchDashboardData = async () => {
     setDataLoading(true);
@@ -2016,11 +2146,11 @@ export default function AdminPortal() {
                     excerpt_ar: '',
                     content_en: '',
                     content_ar: '',
-                    authorName_en: 'Sara Raza',
-                    authorName_ar: 'سارة رضا',
-                    authorRole_en: 'CTO',
-                    authorRole_ar: 'الرئيس التنفيذي للتكنولوجيا',
-                    authorInitials: 'SR',
+                    authorName_en: 'Corematrix Officials',
+                    authorName_ar: 'كور ماتريكس الرسمي',
+                    authorRole_en: 'Content Writer',
+                    authorRole_ar: 'كاتب محتوى',
+                    authorInitials: 'CO',
                     status: 'DRAFT',
                     scheduledDate: '',
                     scheduledTime: '',
@@ -2032,6 +2162,7 @@ export default function AdminPortal() {
                     metaDescription_ar: '',
                   });
                   setBlogCoverFile(null);
+                  setBlogSlugTouched(false);
                   setFormError(null);
                   setFormSuccess(null);
                   setShowFormModal(true);
@@ -2114,6 +2245,7 @@ export default function AdminPortal() {
                               metaDescription_ar: b.metaDescription_ar || '',
                             });
                             setBlogCoverFile(null);
+                            setBlogSlugTouched(true);
                             setFormError(null);
                             setFormSuccess(null);
                             setShowFormModal(true);
@@ -2602,22 +2734,81 @@ export default function AdminPortal() {
 
         {/* --- MODAL FORM EDITOR PANEL --- */}
         {showFormModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 overflow-y-auto">
-            <div className="relative w-full max-w-4xl rounded-3xl border border-corematrix-border bg-corematrix-card p-8 sm:p-10 shadow-2xl my-8 max-h-[90vh] overflow-y-auto">
-              <div className="absolute top-0 left-0 right-0 h-[2.5px] bg-gradient-to-r from-transparent via-corematrix-green500 to-transparent" />
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4 overflow-hidden">
+            <div
+              data-form-modal="true"
+              style={
+                formModalMaximized
+                  ? { width: '98vw', height: '96vh', maxWidth: 'none', maxHeight: 'none' }
+                  : formModalSize
+                    ? { width: `${formModalSize.width}px`, height: `${formModalSize.height}px`, maxWidth: '98vw', maxHeight: '96vh' }
+                    : undefined
+              }
+              className={`relative flex flex-col w-full rounded-3xl border border-corematrix-border bg-corematrix-card shadow-2xl overflow-hidden transition-[border-radius] ${
+                formModalMaximized || formModalSize ? '' : 'max-w-4xl max-h-[90vh]'
+              }`}
+            >
+              <div className="pointer-events-none absolute top-0 left-0 right-0 h-[2.5px] bg-gradient-to-r from-transparent via-corematrix-green500 to-transparent z-10" />
 
-              <button
-                type="button"
-                onClick={() => setShowFormModal(false)}
-                className="absolute top-6 right-6 text-xl text-corematrix-textMuted hover:text-corematrix-textPrimary cursor-pointer"
-              >
-                ✕
-              </button>
+              {/* Fixed Modal Header with Resize & Close Buttons */}
+              <div className="flex items-center justify-between gap-4 px-6 sm:px-8 pt-6 pb-4 border-b border-corematrix-border/60 shrink-0">
+                <h2 style={{ fontFamily: 'var(--font-display)' }} className="text-xl sm:text-2xl font-bold uppercase truncate">
+                  {editingId ? 'Edit Database Record' : 'Publish New Database Record'}
+                </h2>
+                <div className="flex items-center gap-2 shrink-0">
+                  {formModalSize && !formModalMaximized && (
+                    <button
+                      type="button"
+                      onClick={() => setFormModalSize(null)}
+                      title="Reset modal size"
+                      className="rounded-lg border border-corematrix-border bg-corematrix-card2 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-corematrix-textMuted hover:text-corematrix-textPrimary hover:border-corematrix-green400/40 transition cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormModalMaximized((prev) => !prev);
+                      setFormModalSize(null);
+                    }}
+                    title={formModalMaximized ? 'Restore window size' : 'Expand / maximize window'}
+                    aria-label={formModalMaximized ? 'Restore window size' : 'Expand window'}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-corematrix-border bg-corematrix-card2 text-corematrix-textMuted hover:text-corematrix-green400 hover:border-corematrix-green400/40 transition cursor-pointer"
+                  >
+                    {formModalMaximized ? (
+                      <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                        <polyline points="4 14 10 14 10 20" />
+                        <polyline points="20 10 14 10 14 4" />
+                        <line x1="14" y1="10" x2="21" y2="3" />
+                        <line x1="3" y1="21" x2="10" y2="14" />
+                      </svg>
+                    ) : (
+                      <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                        <polyline points="15 3 21 3 21 9" />
+                        <polyline points="9 21 3 21 3 15" />
+                        <line x1="21" y1="3" x2="14" y2="10" />
+                        <line x1="3" y1="21" x2="10" y2="14" />
+                      </svg>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowFormModal(false);
+                      setFormModalMaximized(false);
+                    }}
+                    title="Close modal"
+                    aria-label="Close modal"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-corematrix-border bg-corematrix-card2 text-base text-corematrix-textMuted hover:text-white hover:border-red-500/40 transition cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
 
-              <h2 style={{ fontFamily: 'var(--font-display)' }} className="text-2xl font-bold uppercase mb-6">
-                {editingId ? 'Edit Database Record' : 'Publish New Database Record'}
-              </h2>
-
+              {/* Scrollable Modal Body */}
+              <div className="flex-1 overflow-y-auto px-6 sm:px-8 py-6">
               {formError && <p className="mb-4 text-sm font-light text-red-400">{formError}</p>}
               {formSuccess && <p className="mb-4 text-sm font-semibold text-corematrix-green400">{formSuccess}</p>}
 
@@ -4047,35 +4238,102 @@ export default function AdminPortal() {
               {/* BLOGS FORM */}
               {activeTab === 'blogs' && (
                 <form onSubmit={handleBlogSubmit} className="space-y-6">
-                  <div className="grid grid-cols-3 gap-4">
+                  {/* 1. Category */}
+                  <div>
+                    <div className="mb-2 min-h-[24px] flex items-center justify-between gap-2">
+                      <label className="block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">Category *</label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBlogCatError(null);
+                          setBlogCatForm({ id: '', name_en: '', name_ar: '', slug: '' });
+                          fetchBlogCategories();
+                          setShowBlogCatModal(true);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-corematrix-green700/40 bg-corematrix-green900/25 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-corematrix-green400 hover:bg-corematrix-green700/40 transition cursor-pointer"
+                      >
+                        + Manage
+                      </button>
+                    </div>
+                    <select
+                      value={blogForm.category}
+                      onChange={(e) => setBlogForm({ ...blogForm, category: e.target.value })}
+                      className="w-full rounded-xl border-[1.5px] border-corematrix-border bg-corematrix-card2 px-4 py-3 text-sm text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
+                    >
+                      {blogCategories.length > 0 ? (
+                        <>
+                          {blogCategories.map((cat) => (
+                            <option key={cat.id} value={cat.slug}>
+                              {cat.name_en}
+                            </option>
+                          ))}
+                          {blogForm.category && !blogCategories.some((c) => c.slug === blogForm.category) && (
+                            <option value={blogForm.category}>{blogForm.category}</option>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <option value="ai">AI Development</option>
+                          <option value="nextjs">Next.js & React</option>
+                          <option value="saas">SaaS & Cloud</option>
+                          <option value="devops">DevOps</option>
+                          <option value="mobile">Mobile Dev</option>
+                          <option value="tutorials">Tutorials</option>
+                        </>
+                      )}
+                    </select>
+                  </div>
+
+                  {/* 2. Blog Title (EN / AR) */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
                     <div>
-                      <label className="mb-2 block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">SEO slug *</label>
+                      <div className="mb-2 min-h-[24px] flex items-center">
+                        <label className="block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">Blog Title (EN) *</label>
+                      </div>
                       <input
                         type="text"
                         required
-                        value={blogForm.slug}
-                        onChange={(e) => setBlogForm({ ...blogForm, slug: e.target.value })}
-                        placeholder="rag-systems-guide"
+                        value={blogForm.title_en}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const autoSlug = val
+                            .toLowerCase()
+                            .trim()
+                            .replace(/[^a-z0-9\s-]/g, '')
+                            .replace(/\s+/g, '-')
+                            .replace(/-+/g, '-')
+                            .replace(/(^-|-$)+/g, '');
+                          setBlogForm((prev) => ({
+                            ...prev,
+                            title_en: val,
+                            slug: !editingId && !blogSlugTouched ? autoSlug : prev.slug,
+                          }));
+                        }}
+                        placeholder="Building production RAG systems"
                         className="w-full rounded-xl border-[1.5px] border-corematrix-border bg-corematrix-card2 px-4 py-3 text-sm text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
                       />
                     </div>
                     <div>
-                      <label className="mb-2 block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">Category *</label>
-                      <select
-                        value={blogForm.category}
-                        onChange={(e) => setBlogForm({ ...blogForm, category: e.target.value })}
-                        className="w-full rounded-xl border-[1.5px] border-corematrix-border bg-corematrix-card2 px-4 py-3 text-sm text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
-                      >
-                        <option value="ai">AI Development</option>
-                        <option value="nextjs">Next.js & React</option>
-                        <option value="saas">SaaS & Cloud</option>
-                        <option value="devops">DevOps</option>
-                        <option value="mobile">Mobile Dev</option>
-                        <option value="tutorials">Tutorials</option>
-                      </select>
+                      <div className="mb-2 min-h-[24px] flex items-center">
+                        <label className="block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">Blog Title (AR) *</label>
+                      </div>
+                      <input
+                        type="text"
+                        required
+                        value={blogForm.title_ar}
+                        onChange={(e) => setBlogForm({ ...blogForm, title_ar: e.target.value })}
+                        placeholder="بناء أنظمة التوليد المعزز بالاسترجاع (RAG)"
+                        className="w-full rounded-xl border-[1.5px] border-corematrix-border bg-corematrix-card2 px-4 py-3 text-sm text-corematrix-textPrimary outline-none focus:border-corematrix-green700 text-right"
+                      />
                     </div>
+                  </div>
+
+                  {/* 3. Publication Status & 4. SEO Slug */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
                     <div>
-                      <label className="mb-2 block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">Publication Status *</label>
+                      <div className="mb-2 min-h-[24px] flex items-center">
+                        <label className="block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">Publication Status *</label>
+                      </div>
                       <select
                         value={blogForm.status}
                         onChange={(e) => {
@@ -4099,6 +4357,42 @@ export default function AdminPortal() {
                         <option value="SCHEDULED">SCHEDULED</option>
                         <option value="PUBLISHED">PUBLISHED</option>
                       </select>
+                    </div>
+                    <div>
+                      <div className="mb-2 min-h-[24px] flex items-center justify-between gap-2">
+                        <label className="block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">SEO Slug *</label>
+                        {blogForm.title_en.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const autoSlug = blogForm.title_en
+                                .toLowerCase()
+                                .trim()
+                                .replace(/[^a-z0-9\s-]/g, '')
+                                .replace(/\s+/g, '-')
+                                .replace(/-+/g, '-')
+                                .replace(/(^-|-$)+/g, '');
+                              setBlogSlugTouched(false);
+                              setBlogForm((prev) => ({ ...prev, slug: autoSlug }));
+                            }}
+                            className="text-[10px] font-semibold uppercase tracking-wider text-corematrix-green400 hover:text-corematrix-green300 cursor-pointer"
+                            title="Generate slug from English title"
+                          >
+                            ↻ Auto
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        required
+                        value={blogForm.slug}
+                        onChange={(e) => {
+                          setBlogSlugTouched(e.target.value.trim().length > 0);
+                          setBlogForm({ ...blogForm, slug: e.target.value });
+                        }}
+                        placeholder="rag-systems-guide"
+                        className="w-full rounded-xl border-[1.5px] border-corematrix-border bg-corematrix-card2 px-4 py-3 text-sm text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
+                      />
                     </div>
                   </div>
 
@@ -4239,9 +4533,12 @@ export default function AdminPortal() {
                     );
                   })()}
 
-                  <div className="grid grid-cols-2 gap-4">
+                  {/* Cover Image & Tags */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
                     <div>
-                      <label className="mb-2 block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">Cover Image File</label>
+                      <div className="mb-2 min-h-[24px] flex items-center">
+                        <label className="block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">Cover Image File</label>
+                      </div>
                       <input
                         type="file"
                         accept="image/*"
@@ -4254,38 +4551,15 @@ export default function AdminPortal() {
                       />
                     </div>
                     <div>
-                      <label className="mb-2 block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">Tags (Comma Sep)</label>
+                      <div className="mb-2 min-h-[24px] flex items-center">
+                        <label className="block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">Tags (Comma Sep)</label>
+                      </div>
                       <input
                         type="text"
                         value={blogForm.tags}
                         onChange={(e) => setBlogForm({ ...blogForm, tags: e.target.value })}
                         placeholder="#RAG, #LangChain"
                         className="w-full rounded-xl border-[1.5px] border-corematrix-border bg-corematrix-card2 px-4 py-3 text-sm text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="mb-2 block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">Blog Title (EN) *</label>
-                      <input
-                        type="text"
-                        required
-                        value={blogForm.title_en}
-                        onChange={(e) => setBlogForm({ ...blogForm, title_en: e.target.value })}
-                        placeholder="Building production RAG systems"
-                        className="w-full rounded-xl border-[1.5px] border-corematrix-border bg-corematrix-card2 px-4 py-3 text-sm text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-2 block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">Blog Title (AR) *</label>
-                      <input
-                        type="text"
-                        required
-                        value={blogForm.title_ar}
-                        onChange={(e) => setBlogForm({ ...blogForm, title_ar: e.target.value })}
-                        placeholder="بناء أنظمة التوليد المعزز بالاسترجاع (RAG)"
-                        className="w-full rounded-xl border-[1.5px] border-corematrix-border bg-corematrix-card2 px-4 py-3 text-sm text-corematrix-textPrimary outline-none focus:border-corematrix-green700 text-right"
                       />
                     </div>
                   </div>
@@ -4413,6 +4687,29 @@ export default function AdminPortal() {
                       setCustomInterlinkUrl('');
                     };
 
+                    const mergeMatchedInterlinks = (matched: InternalLinkOption[], count: number) => {
+                      setBlogForm((prev) => {
+                        const existingUrls = new Set(prev.internalLinks.map((l) => l.url));
+                        const toAdd = matched
+                          .filter((m) => !existingUrls.has(m.url))
+                          .map((m) => ({
+                            type: m.type,
+                            label_en: m.label_en,
+                            label_ar: m.label_ar || m.label_en,
+                            url: m.url,
+                            ...(m.slug ? { slug: m.slug } : {}),
+                          }));
+                        return toAdd.length > 0
+                          ? { ...prev, internalLinks: [...prev.internalLinks, ...toAdd] }
+                          : prev;
+                      });
+                      showToast(
+                        'success',
+                        'Auto-Interlinked on Paste',
+                        `Automatically added ${count} internal link${count === 1 ? '' : 's'} to your website resources.`
+                      );
+                    };
+
                     return (
                       <>
                         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -4420,19 +4717,197 @@ export default function AdminPortal() {
                             label="Article Content (EN) *"
                             dir="ltr"
                             value={blogForm.content_en}
-                            onChange={(html) => setBlogForm({ ...blogForm, content_en: html })}
-                            placeholder="Write English article body..."
+                            onChange={(html) => setBlogForm((prev) => ({ ...prev, content_en: html }))}
+                            placeholder="Write or paste English article body (internal links auto-generate on paste)..."
                             internalLinks={allLinkOptions}
+                            onAutoInterlink={mergeMatchedInterlinks}
                           />
                           <RichTextEditor
                             label="Article Content (AR) *"
                             dir="rtl"
                             value={blogForm.content_ar}
-                            onChange={(html) => setBlogForm({ ...blogForm, content_ar: html })}
-                            placeholder="اكتب نص المقالة باللغة العربية هنا..."
+                            onChange={(html) => setBlogForm((prev) => ({ ...prev, content_ar: html }))}
+                            placeholder="اكتب أو الصق نص المقالة باللغة العربية هنا..."
                             internalLinks={allLinkOptions}
+                            onAutoInterlink={mergeMatchedInterlinks}
                           />
                         </div>
+
+                        {/* Auto-Detected Structure Preview (TOC, FAQs & Conclusion) */}
+                        {(() => {
+                          const parsedEn = parseBlogContent(blogForm.content_en || '');
+                          const parsedAr = parseBlogContent(blogForm.content_ar || '');
+                          const hasContent = Boolean((blogForm.content_en || '').trim() || (blogForm.content_ar || '').trim());
+
+                          const handleAutoFormat = () => {
+                            const formattedEn = autoFormatBlogHtml(blogForm.content_en || '');
+                            const formattedAr = autoFormatBlogHtml(blogForm.content_ar || '');
+                            setBlogForm({
+                              ...blogForm,
+                              content_en: formattedEn,
+                              content_ar: formattedAr,
+                            });
+                            showToast(
+                              'success',
+                              'Structure Formatted',
+                              'Detected section headings, FAQ items, and Conclusion were promoted to proper H2/H3 headings.'
+                            );
+                          };
+
+                          const handleAutoInterlinkNow = () => {
+                            const resEn = applyAutoInterlinks(blogForm.content_en || '', allLinkOptions, {
+                              maxLinks: 6,
+                              dir: 'ltr',
+                            });
+                            const resAr = applyAutoInterlinks(blogForm.content_ar || '', allLinkOptions, {
+                              maxLinks: 6,
+                              dir: 'rtl',
+                            });
+                            const totalInserted = resEn.linksInserted + resAr.linksInserted;
+                            const combinedMatched = [...resEn.matchedResources, ...resAr.matchedResources];
+
+                            setBlogForm((prev) => {
+                              const existingUrls = new Set(prev.internalLinks.map((l) => l.url));
+                              const toAdd = combinedMatched
+                                .filter((m) => !existingUrls.has(m.url))
+                                .map((m) => ({
+                                  type: m.type,
+                                  label_en: m.label_en,
+                                  label_ar: m.label_ar || m.label_en,
+                                  url: m.url,
+                                  ...(m.slug ? { slug: m.slug } : {}),
+                                }));
+                              return {
+                                ...prev,
+                                content_en: resEn.html,
+                                content_ar: resAr.html,
+                                internalLinks: toAdd.length > 0 ? [...prev.internalLinks, ...toAdd] : prev.internalLinks,
+                              };
+                            });
+
+                            if (totalInserted > 0) {
+                              showToast(
+                                'success',
+                                'Internal Links Added',
+                                `Automatically inserted ${totalInserted} internal link${totalInserted === 1 ? '' : 's'} to matching services, products & blogs.`
+                              );
+                            } else {
+                              showToast(
+                                'warning',
+                                'No New Matches Found',
+                                'No additional unlinked mentions of your services, products, or blogs were found.'
+                              );
+                            }
+                          };
+
+                          return (
+                            <div className="rounded-xl border border-blue-500/25 bg-blue-950/15 p-4 space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <h4 className="text-xs font-bold uppercase tracking-wider text-blue-300">
+                                    📑 Auto-Detected Sections, FAQs &amp; Conclusion
+                                  </h4>
+                                  <p className="text-[11px] text-corematrix-textMuted mt-0.5">
+                                    Paste any blog from Google Docs, Word, or ChatGPT — headings build the right-side <strong>Table of Contents</strong>, FAQs become an accordion, Conclusion becomes a highlight card, and website resources auto-interlink.
+                                  </p>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={!hasContent}
+                                    onClick={handleAutoInterlinkNow}
+                                    className="rounded-lg border border-corematrix-green500/40 bg-corematrix-green900/30 px-3 py-1.5 text-[11px] font-semibold text-corematrix-green300 hover:bg-corematrix-green700/40 transition disabled:opacity-40 cursor-pointer"
+                                  >
+                                    🔗 Auto-Interlink Resources
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={!hasContent}
+                                    onClick={handleAutoFormat}
+                                    className="rounded-lg border border-blue-400/40 bg-blue-500/15 px-3 py-1.5 text-[11px] font-semibold text-blue-200 hover:bg-blue-500/25 transition disabled:opacity-40 cursor-pointer"
+                                  >
+                                    ✨ Auto-Format Headings &amp; FAQs
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                                {/* TOC Headings */}
+                                <div className="rounded-lg border border-corematrix-border bg-corematrix-card p-3">
+                                  <div className="flex items-center justify-between mb-2">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-corematrix-textMuted">
+                                      TOC Headings
+                                    </span>
+                                    <span className="rounded-full bg-corematrix-green900/40 px-2 py-0.5 text-[10px] font-bold text-corematrix-green400 font-mono">
+                                      EN: {parsedEn.toc.length} · AR: {parsedAr.toc.length}
+                                    </span>
+                                  </div>
+                                  {parsedEn.toc.length > 0 ? (
+                                    <ul className="space-y-1 max-h-24 overflow-y-auto text-[11px] text-corematrix-textSecondary">
+                                      {parsedEn.toc.map((item) => (
+                                        <li key={item.id} className="truncate">• {item.text}</li>
+                                      ))}
+                                    </ul>
+                                  ) : (
+                                    <p className="text-[11px] text-corematrix-textDim">
+                                      No headings detected yet (use H2 or numbered bold titles).
+                                    </p>
+                                  )}
+                                </div>
+
+                                {/* FAQs */}
+                                <div className="rounded-lg border border-corematrix-border bg-corematrix-card p-3">
+                                  <div className="flex items-center justify-between mb-2">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-corematrix-textMuted">
+                                      FAQ Accordion
+                                    </span>
+                                    <span className="rounded-full bg-purple-950/60 px-2 py-0.5 text-[10px] font-bold text-purple-300 font-mono">
+                                      EN: {parsedEn.faqs.length} · AR: {parsedAr.faqs.length}
+                                    </span>
+                                  </div>
+                                  {parsedEn.faqs.length > 0 ? (
+                                    <ul className="space-y-1 max-h-24 overflow-y-auto text-[11px] text-corematrix-textSecondary">
+                                      {parsedEn.faqs.map((faq, idx) => (
+                                        <li key={idx} className="truncate">Q{idx + 1}: {faq.question}</li>
+                                      ))}
+                                    </ul>
+                                  ) : (
+                                    <p className="text-[11px] text-corematrix-textDim">
+                                      Add a &ldquo;Frequently Asked Questions&rdquo; heading to auto-build accordion items.
+                                    </p>
+                                  )}
+                                </div>
+
+                                {/* Conclusion */}
+                                <div className="rounded-lg border border-corematrix-border bg-corematrix-card p-3">
+                                  <div className="flex items-center justify-between mb-2">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-corematrix-textMuted">
+                                      Conclusion Card
+                                    </span>
+                                    <span
+                                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                        parsedEn.conclusionHtml || parsedAr.conclusionHtml
+                                          ? 'bg-corematrix-green900/40 text-corematrix-green400'
+                                          : 'bg-corematrix-card2 text-corematrix-textDim'
+                                      }`}
+                                    >
+                                      {parsedEn.conclusionHtml ? 'Detected' : 'None'}
+                                    </span>
+                                  </div>
+                                  {parsedEn.conclusionHtml ? (
+                                    <p className="text-[11px] text-corematrix-textSecondary line-clamp-4">
+                                      {parsedEn.conclusionHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()}
+                                    </p>
+                                  ) : (
+                                    <p className="text-[11px] text-corematrix-textDim">
+                                      Add a &ldquo;Conclusion&rdquo; or &ldquo;Final Thoughts&rdquo; heading to auto-style the closing card.
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })()}
 
                         {/* Dynamic Interlinking & Related Content Section */}
                         <div className="rounded-xl border border-corematrix-green700/30 bg-corematrix-card2/50 p-4 space-y-4">
@@ -4942,6 +5417,26 @@ export default function AdminPortal() {
                 </form>
               )}
 
+              </div>
+
+              {/* Bottom-Right Drag-to-Resize Handle */}
+              <button
+                type="button"
+                onMouseDown={startFormModalResize}
+                onDoubleClick={() => {
+                  setFormModalMaximized(false);
+                  setFormModalSize(null);
+                }}
+                title="Drag to resize window (double-click to reset)"
+                aria-label="Resize modal window"
+                className="absolute bottom-1.5 right-1.5 flex h-6 w-6 items-end justify-end p-1 text-corematrix-textDim hover:text-corematrix-green400 cursor-nwse-resize transition z-20"
+              >
+                <svg className="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+                  <path d="M14 5L5 14" />
+                  <path d="M14 9.5L9.5 14" />
+                  <path d="M14 14L14 14" />
+                </svg>
+              </button>
             </div>
           </div>
         )}
@@ -5714,16 +6209,204 @@ export default function AdminPortal() {
 
       </main>
 
+      {/* Manage Blog Categories Pop-Up Modal */}
+      {showBlogCatModal && (
+        <div
+          className="fixed inset-0 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          style={{ zIndex: 9990 }}
+          onClick={() => setShowBlogCatModal(false)}
+        >
+          <div
+            className="w-full max-w-xl max-h-[88vh] flex flex-col rounded-2xl border border-corematrix-border bg-corematrix-card shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-corematrix-border">
+              <div>
+                <h3 className="text-lg font-bold text-corematrix-textPrimary">
+                  Manage Blog Categories
+                </h3>
+                <p className="text-xs text-corematrix-textMuted mt-0.5">
+                  Create, edit, or delete categories dynamically. Changes appear in the blog form immediately.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBlogCatModal(false)}
+                className="rounded-lg border border-corematrix-border px-2.5 py-1 text-xs text-corematrix-textMuted hover:text-white cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-6">
+              <form onSubmit={handleBlogCategorySave} className="rounded-xl border border-corematrix-green700/25 bg-corematrix-card2/50 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-corematrix-green400">
+                    {blogCatForm.id ? 'Edit Category' : 'Add New Category'}
+                  </span>
+                  {blogCatForm.id && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBlogCatForm({ id: '', name_en: '', name_ar: '', slug: '' });
+                        setBlogCatError(null);
+                      }}
+                      className="text-[11px] text-corematrix-textMuted hover:text-white cursor-pointer"
+                    >
+                      Cancel Edit
+                    </button>
+                  )}
+                </div>
+
+                {blogCatError && (
+                  <div className="rounded-lg border border-red-500/30 bg-red-950/30 px-3 py-2 text-xs text-red-300">
+                    {blogCatError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-corematrix-textMuted">
+                      Name (EN) *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={blogCatForm.name_en}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const autoSlug = val
+                          .toLowerCase()
+                          .replace(/[^a-z0-9]+/g, '-')
+                          .replace(/(^-|-$)+/g, '');
+                        setBlogCatForm((prev) => ({
+                          ...prev,
+                          name_en: val,
+                          slug: prev.id ? prev.slug : autoSlug,
+                        }));
+                      }}
+                      placeholder="e.g. Cybersecurity"
+                      className="w-full rounded-lg border border-corematrix-border bg-corematrix-card px-3 py-2 text-xs text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-corematrix-textMuted">
+                      Name (AR)
+                    </label>
+                    <input
+                      type="text"
+                      dir="rtl"
+                      value={blogCatForm.name_ar}
+                      onChange={(e) => setBlogCatForm((prev) => ({ ...prev, name_ar: e.target.value }))}
+                      placeholder="مثال: الأمن السيبراني"
+                      className="w-full rounded-lg border border-corematrix-border bg-corematrix-card px-3 py-2 text-xs text-corematrix-textPrimary outline-none focus:border-corematrix-green700 text-right"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-corematrix-textMuted">
+                    Slug (Filter Key) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={blogCatForm.slug}
+                    onChange={(e) => setBlogCatForm((prev) => ({ ...prev, slug: e.target.value }))}
+                    placeholder="cybersecurity"
+                    className="w-full rounded-lg border border-corematrix-border bg-corematrix-card px-3 py-2 text-xs font-mono text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={blogCatSaving}
+                  className="w-full rounded-lg bg-corematrix-green700 px-4 py-2 text-xs font-semibold text-white hover:bg-corematrix-green500 transition disabled:opacity-50 cursor-pointer"
+                >
+                  {blogCatSaving
+                    ? 'Saving...'
+                    : blogCatForm.id
+                      ? 'Update Category'
+                      : '+ Add Category'}
+                </button>
+              </form>
+
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-corematrix-textMuted">
+                    Existing Categories ({blogCategories.length})
+                  </span>
+                </div>
+                <div className="rounded-xl border border-corematrix-border bg-corematrix-card2/40 divide-y divide-corematrix-border/70 max-h-64 overflow-y-auto">
+                  {blogCategories.map((cat) => {
+                    const usageCount = blogs.filter((b) => b.category === cat.slug).length;
+                    return (
+                      <div key={cat.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-semibold text-corematrix-textPrimary truncate">
+                              {cat.name_en}
+                            </span>
+                            <span className="rounded-full border border-corematrix-border bg-corematrix-card px-2 py-0.5 text-[10px] font-mono text-corematrix-textDim">
+                              {usageCount} {usageCount === 1 ? 'blog' : 'blogs'}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 mt-0.5 text-[11px] text-corematrix-textMuted">
+                            <span>{cat.name_ar}</span>
+                            <span className="text-corematrix-textDim">·</span>
+                            <span className="font-mono text-corematrix-green400/80">{cat.slug}</span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBlogCatError(null);
+                              setBlogCatForm({
+                                id: cat.id,
+                                name_en: cat.name_en,
+                                name_ar: cat.name_ar || '',
+                                slug: cat.slug,
+                              });
+                            }}
+                            className="rounded-md border border-corematrix-border bg-corematrix-card px-2.5 py-1 text-[11px] font-semibold text-corematrix-textSecondary hover:text-white hover:border-corematrix-green400/40 cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleBlogCategoryDelete(cat)}
+                            className="rounded-md border border-red-500/20 bg-red-950/30 px-2.5 py-1 text-[11px] font-semibold text-red-400 hover:bg-red-900/50 cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {blogCategories.length === 0 && (
+                    <p className="py-6 text-center text-xs text-corematrix-textDim">
+                      No categories yet. Add your first category above.
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Toast Notification */}
       {toast && (
         <div
-          className={`fixed top-5 right-5 z-[100] max-w-sm rounded-xl border px-4 py-3.5 shadow-2xl backdrop-blur-md transition-all ${
+          className={`fixed top-5 right-5 max-w-sm rounded-xl border px-4 py-3.5 shadow-2xl backdrop-blur-md transition-all ${
             toast.type === 'success'
               ? 'border-corematrix-green700/50 bg-[#0b1f18]/95 text-corematrix-green300'
               : toast.type === 'warning'
                 ? 'border-amber-500/40 bg-[#231907]/95 text-amber-300'
                 : 'border-red-500/40 bg-[#230b0e]/95 text-red-300'
           }`}
+          style={{ zIndex: 10010 }}
           role="status"
         >
           <div className="flex items-start justify-between gap-3">

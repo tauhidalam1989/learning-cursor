@@ -6,6 +6,14 @@ const API_BASE =
     ? apiEndpoint('/api/blogs')
     : '/api/blogs';
 
+export interface BlogCategoryItem {
+  id: string;
+  slug: string;
+  name_en: string;
+  name_ar: string;
+  order?: number;
+}
+
 export interface InternalLinkItem {
   type: 'blog' | 'service' | 'product' | 'page' | 'custom';
   label_en: string;
@@ -42,18 +50,26 @@ export interface BlogDetail {
 }
 
 // Convert DB post format to expected frontend BlogPost structure dynamically
-export function mapDbPostToBlogPost(dbPost: any, language: 'en' | 'ar'): BlogPost {
+export function mapDbPostToBlogPost(
+  dbPost: any,
+  language: 'en' | 'ar',
+  categoryLabelMap?: Map<string, string>
+): BlogPost {
   const isAr = language === 'ar';
+  const fallbackLabel =
+    dbPost.category === 'ai' ? (isAr ? 'تطوير الذكاء الاصطناعي' : 'AI Dev') :
+    dbPost.category === 'nextjs' ? 'Next.js' :
+    dbPost.category === 'saas' ? 'SaaS' :
+    dbPost.category === 'devops' ? 'DevOps' :
+    dbPost.category === 'mobile' ? (isAr ? 'تطوير الجوال' : 'Mobile Dev') :
+    dbPost.category === 'tutorials' ? (isAr ? 'تعليمي' : 'Tutorial') :
+    String(dbPost.category || 'General');
   return {
     slug: dbPost.slug,
     title: isAr ? (dbPost.title_ar || dbPost.title_en) : dbPost.title_en,
     excerpt: isAr ? (dbPost.excerpt_ar || dbPost.excerpt_en || '') : (dbPost.excerpt_en || ''),
     category: dbPost.category,
-    categoryLabel: dbPost.category === 'ai' ? (isAr ? 'تطوير الذكاء الاصطناعي' : 'AI Dev') : 
-                   dbPost.category === 'nextjs' ? 'Next.js' : 
-                   dbPost.category === 'saas' ? 'SaaS' : 
-                   dbPost.category === 'devops' ? 'DevOps' : 
-                   dbPost.category === 'mobile' ? (isAr ? 'تطوير الجوال' : 'Mobile Dev') : (isAr ? 'تعليمي' : 'Tutorial'),
+    categoryLabel: categoryLabelMap?.get(dbPost.category) || fallbackLabel,
     tags: dbPost.tags || [],
     author: {
       initials: dbPost.authorInitials || 'AD',
@@ -86,13 +102,34 @@ export async function getPostBySlug(slug: string): Promise<BlogDetail | null> {
 
 export async function getAllDbPosts(language: 'en' | 'ar'): Promise<BlogPost[]> {
   try {
-    const res = await fetch(API_BASE, { cache: 'no-store' });
+    const categoriesApiBase =
+      typeof window === 'undefined'
+        ? apiEndpoint('/api/blog-categories')
+        : '/api/blog-categories';
+
+    const [res, catRes] = await Promise.all([
+      fetch(API_BASE, { cache: 'no-store' }),
+      fetch(categoriesApiBase, { cache: 'no-store' }).catch(() => null),
+    ]);
     if (!res.ok) return [];
     const dbPosts = await res.json();
     if (!Array.isArray(dbPosts)) return [];
+
+    const labelMap = new Map<string, string>();
+    if (catRes && catRes.ok) {
+      const cats = await catRes.json().catch(() => []);
+      if (Array.isArray(cats)) {
+        cats.forEach((c: BlogCategoryItem) => {
+          if (c?.slug) {
+            labelMap.set(c.slug, language === 'ar' ? (c.name_ar || c.name_en) : c.name_en);
+          }
+        });
+      }
+    }
+
     // Only return published blogs
     const published = dbPosts.filter((p: any) => p.status === 'PUBLISHED');
-    return published.map((p: any) => mapDbPostToBlogPost(p, language));
+    return published.map((p: any) => mapDbPostToBlogPost(p, language, labelMap));
   } catch (err) {
     console.warn('getAllDbPosts: failed to fetch from dynamic DB API', err);
     return [];

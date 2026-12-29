@@ -8,6 +8,7 @@ type TeamMember = {
   bio_en: string;
   bio_ar: string;
   avatarBg: string;
+  image?: string;
 };
 
 import { Container } from '@/components/ui/Container';
@@ -24,6 +25,7 @@ const TEAM: TeamMember[] = [
     bio_en: '15+ years leading product and engineering at enterprise scale. Former tech lead at two unicorn SaaS companies. Obsessed with AI and clean architecture.',
     bio_ar: 'خبرة تزيد عن 15 عاماً في قيادة المنتجات والهندسة البرمجية على نطاق المؤسسات الكبرى. قائد تقني سابق في شركتين برمجيتين بلغت قيمتهما المليار دولار. شغوف بالذكاء الاصطناعي والبنية البرمجية النظيفة.',
     avatarBg: 'bg-[#0c3048]',
+    image: '/images/tauhidalam.jpg',
   },
   {
     initials: 'NA',
@@ -33,6 +35,7 @@ const TEAM: TeamMember[] = [
     bio_en: 'A hands-on technology leader with 16+ years of experience in distributed systems, high-performance computing, and enterprise architecture. Directs Corematrix\'s technical vision and AI innovation.',
     bio_ar: 'قائد تقني متميز يتمتع بخبرة تزيد عن 12 عاماً في الأنظمة الموزعة، الحوسبة عالية الأداء، وهندسة المؤسسات الكبرى. يوجه الرؤية التقنية ومبادرات ابتكار الذكاء الاصطناعي في كورماتريكس.',
     avatarBg: 'bg-[#0c3048]',
+    image: '/images/nadeem.jpg',
   },
   {
     initials: 'JA',
@@ -42,6 +45,7 @@ const TEAM: TeamMember[] = [
     bio_en: 'Specializes in designing highly scalable, secure, and resilient cloud architectures and microservices. Bridges the gap between complex business needs and cutting-edge software solutions.',
     bio_ar: 'متخصص في تصميم بنيات سحابية وخدمات مصغرة (microservices) آمنة وقابلة للتوسع بشكل كبير. يربط بين احتياجات الأعمال المعقدة والحلول البرمجية المتطورة.',
     avatarBg: 'bg-[#0c3048]',
+    image: '/images/jainish.jpg',
   },
   {
     initials: 'VS',
@@ -51,6 +55,17 @@ const TEAM: TeamMember[] = [
     bio_en: 'Agile delivery expert with a proven track record of managing complex software and AI integration projects. Ensures seamless execution, cross-functional collaboration, and timely delivery.',
     bio_ar: 'خبير في إدارة المشاريع بنهج أجايل (Agile) مع سجل حافل بالنجاح في إدارة مشاريع البرمجيات المعقدة وتكامل الذكاء الاصطناعي. يضمن التنفيذ السلس والتعاون المشترك والتسليم في الوقت المحدد.',
     avatarBg: 'bg-[#0c3048]',
+    image: '/images/vijay.jpg',
+  },
+  {
+    initials: 'JK',
+    name: 'Juned Khan',
+    role_en: 'SDE III — Full Stack Developer',
+    role_ar: 'مهندس برمجيات SDE III — مطور Full Stack',
+    bio_en: 'Full stack engineer building scalable end-to-end web platforms, robust backend APIs, and polished user interfaces. Focused on performance, clean architecture, and reliable product delivery.',
+    bio_ar: 'مهندس برمجيات متكامل (Full Stack) يبني منصات ويب قابلة للتوسع، وواجهات برمجية خلفية قوية، وتجارب مستخدم عالية الجودة. يركز على الأداء والبنية النظيفة والتسليم الموثوق.',
+    avatarBg: 'bg-[#0c3048]',
+    image: '/images/juned.jpg',
   },
 ];
 
@@ -71,7 +86,7 @@ export function TeamSection() {
           description={t("Engineers, AI specialists, and product thinkers who ship software that matters.", "مهندسون ومتخصصون في الذكاء الاصطناعي ومفكرو منتجات يشحنون برمجيات تصنع فرقاً حقيقياً.")}
         />
 
-        <div className="mt-12 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-12 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           {TEAM.map((member) => (
             <article
               key={member.name}
@@ -80,22 +95,38 @@ export function TeamSection() {
               <div
                 className={`relative aspect-square w-full overflow-hidden ${member.avatarBg}`}
               >
-                <div
-                  className="absolute inset-0 opacity-[0.06]"
-                  style={{
-                    backgroundImage:
-                      'repeating-linear-gradient(45deg, #ffffff 0, #ffffff 1px, transparent 0, transparent 50%)',
-                    backgroundSize: '12px 12px',
-                  }}
-                  aria-hidden
-                />
-                <div
-                  className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_120%,rgba(255,255,255,0.08)_0%,transparent_60%)]"
-                  aria-hidden
-                />
-                <div className="relative z-10 flex h-full items-center justify-center font-display text-[2.2rem] font-extrabold text-white/90">
-                  {member.initials}
-                </div>
+                {member.image ? (
+                  <>
+                    <img
+                      src={member.image}
+                      alt={member.name}
+                      className="absolute inset-0 h-full w-full object-cover object-top transition-transform duration-500 group-hover:scale-105"
+                    />
+                    <div
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-corematrix-card/80 to-transparent"
+                      aria-hidden
+                    />
+                  </>
+                ) : (
+                  <>
+                    <div
+                      className="absolute inset-0 opacity-[0.06]"
+                      style={{
+                        backgroundImage:
+                          'repeating-linear-gradient(45deg, #ffffff 0, #ffffff 1px, transparent 0, transparent 50%)',
+                        backgroundSize: '12px 12px',
+                      }}
+                      aria-hidden
+                    />
+                    <div
+                      className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_120%,rgba(255,255,255,0.08)_0%,transparent_60%)]"
+                      aria-hidden
+                    />
+                    <div className="relative z-10 flex h-full items-center justify-center font-display text-[2.2rem] font-extrabold text-white/90">
+                      {member.initials}
+                    </div>
+                  </>
+                )}
               </div>
               <div className="p-5">
                 <h3 className="font-display text-sm font-bold text-corematrix-textPrimary">

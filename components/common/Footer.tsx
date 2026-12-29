@@ -84,9 +84,6 @@ export function Footer() {
             </p>
             <div className="mt-4 flex gap-3">
               {/* Social icons: FontAwesome with green background and brand-colored icons */}
-              <a href={siteConfig.twitter} target="_blank" rel="noopener noreferrer" className="flex h-9 w-9 items-center justify-center rounded-full bg-[#052e16] border border-white/5 hover:border-[#1DA1F2]/30 hover:scale-110 transition-all duration-300" aria-label="Twitter">
-                <i className="fab fa-twitter text-sm text-[#1DA1F2]" />
-              </a>
               <a href={siteConfig.facebook} target="_blank" rel="noopener noreferrer" className="flex h-9 w-9 items-center justify-center rounded-full bg-[#052e16] border border-white/5 hover:border-[#1877F2]/30 hover:scale-110 transition-all duration-300" aria-label="Facebook">
                 <i className="fab fa-facebook-f text-sm text-[#1877F2]" />
               </a>

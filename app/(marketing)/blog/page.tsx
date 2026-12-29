@@ -2,7 +2,6 @@ import { blogJsonLd } from '@/lib/seo/jsonld';
 import { siteUrl } from '@/lib/seo';
 import { BlogHeroSection } from '@/sections/blog/BlogHeroSection';
 import { BlogCategoryNav } from '@/sections/blog/BlogCategoryNav';
-import { FeaturedPostSection } from '@/sections/blog/FeaturedPostSection';
 import { BlogPostsSection } from '@/sections/blog/BlogPostsSection';
 import { BlogNewsletterSection } from '@/sections/blog/BlogNewsletterSection';
 import { TrendingTopicsSection } from '@/sections/blog/TrendingTopicsSection';
@@ -51,7 +50,6 @@ export default function BlogPage() {
       />
       <BlogHeroSection />
       <BlogCategoryNav />
-      <FeaturedPostSection />
       <BlogPostsSection />
       <BlogNewsletterSection />
       <TrendingTopicsSection />
