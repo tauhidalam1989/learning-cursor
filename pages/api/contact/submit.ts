@@ -387,8 +387,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
               </p>
               <div class="footer-links" style="margin-top: 15px; font-size: 13px;">
                 <a href="https://corematrixs.com" class="footer-link" style="color: #10b981; text-decoration: none; margin: 0 10px; font-weight: 600;">Website</a>
-                <a href="https://www.linkedin.com/company/corematrix-technologies/" class="footer-link" style="color: #10b981; text-decoration: none; margin: 0 10px; font-weight: 600;">LinkedIn</a>
-                <a href="https://github.com/corematrix" class="footer-link" style="color: #10b981; text-decoration: none; margin: 0 10px; font-weight: 600;">GitHub</a>
+                <a href="https://www.linkedin.com/company/144911002/" class="footer-link" style="color: #10b981; text-decoration: none; margin: 0 10px; font-weight: 600;">LinkedIn</a>
+                <a href="https://www.instagram.com/corematrixstech/" class="footer-link" style="color: #10b981; text-decoration: none; margin: 0 10px; font-weight: 600;">Instagram</a>
+                <a href="https://www.facebook.com/profile.php?id=61597672012748" class="footer-link" style="color: #10b981; text-decoration: none; margin: 0 10px; font-weight: 600;">Facebook</a>
+                <a href="https://www.youtube.com/@CorematrixTechnologies" class="footer-link" style="color: #10b981; text-decoration: none; margin: 0 10px; font-weight: 600;">YouTube</a>
+                <a href="https://share.google/jRptS1kXuNCKj7Zj7" class="footer-link" style="color: #10b981; text-decoration: none; margin: 0 10px; font-weight: 600;">Google</a>
               </div>
               <p class="footer-text" style="margin-top:20px;color:#374151;font-size:11px; margin-bottom: 0; line-height: 1.8;">
                 © ${new Date().getFullYear()} Corematrix. All rights reserved.

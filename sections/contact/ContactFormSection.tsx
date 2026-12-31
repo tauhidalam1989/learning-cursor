@@ -333,11 +333,13 @@ export function ContactFormSection() {
                 );
               })}
             </div>
-            <div className="mt-8 flex gap-3">
+            <div className="mt-8 flex flex-wrap gap-3">
               {[
                 { icon: 'fab fa-linkedin-in', href: siteConfig.linkedin, aria: 'LinkedIn', colorClass: 'text-[#0077B5]', hoverBorder: 'hover:border-[#0077B5]/30' },
                 { icon: 'fab fa-facebook-f', href: siteConfig.facebook, aria: 'Facebook', colorClass: 'text-[#1877F2]', hoverBorder: 'hover:border-[#1877F2]/30' },
                 { icon: 'fab fa-instagram', href: siteConfig.instagram, aria: 'Instagram', colorClass: 'text-[#ee2a7b]', hoverBorder: 'hover:border-[#ee2a7b]/30' },
+                { icon: 'fab fa-youtube', href: siteConfig.youtube, aria: 'YouTube', colorClass: 'text-[#FF0000]', hoverBorder: 'hover:border-[#FF0000]/30' },
+                { icon: 'fab fa-google', href: siteConfig.google, aria: 'Google', colorClass: 'text-[#4285F4]', hoverBorder: 'hover:border-[#4285F4]/30' },
               ].map(({ icon, href, aria, colorClass, hoverBorder }) => (
                 <a
                   key={aria}

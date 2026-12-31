@@ -129,6 +129,7 @@ export function ServiceFilterNav() {
 
           if (catsData.length > 0) {
             const dynamicFilters = catsData
+              .filter((cat: any) => cat.isActive !== false && (!cat.parentCategory || cat.parentCategory.isActive !== false))
               .filter((cat: any) => servicesData.some((s: any) => s.category === cat.filterKey))
               .map((cat: any) => ({
                 id: cat.filterKey,

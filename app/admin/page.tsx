@@ -11,8 +11,9 @@ import ClientPartnerAdminManager from '@/components/admin/ClientPartnerAdminMana
 import ProductCategoryAdminManager from '@/components/admin/ProductCategoryAdminManager';
 import ProductAdminManager from '@/components/admin/ProductAdminManager';
 import { OverviewAnalyticsCharts } from '@/components/admin/OverviewAnalyticsCharts';
+import { ContactsAdminSection, type ContactInquiry } from '@/components/admin/ContactsAdminSection';
 
-type Tab = 'overview' | 'services' | 'blogs' | 'careers' | 'applications' | 'categories' | 'newsletter' | 'portfolio' | 'client-partner' | 'product-categories' | 'products' | 'settings' | 'users';
+type Tab = 'overview' | 'services' | 'blogs' | 'careers' | 'applications' | 'contacts' | 'categories' | 'newsletter' | 'portfolio' | 'client-partner' | 'product-categories' | 'products' | 'settings' | 'users';
 
 function parseArrayToString(val: any): string {
   if (!val) return '';
@@ -171,6 +172,7 @@ export default function AdminPortal() {
   const [blogs, setBlogs] = useState<any[]>([]);
   const [careers, setCareers] = useState<any[]>([]);
   const [applications, setApplications] = useState<any[]>([]);
+  const [contacts, setContacts] = useState<ContactInquiry[]>([]);
   const [serviceCategories, setServiceCategories] = useState<any[]>([]);
   const [newsletters, setNewsletters] = useState<any[]>([]);
 
@@ -208,6 +210,25 @@ export default function AdminPortal() {
   const [portfolioItemSuccess, setPortfolioItemSuccess] = useState<string | null>(null);
   const [portfolioItemSaving, setPortfolioItemSaving] = useState(false);
 
+  // Parent Service Categories & Hierarchy States
+  const [serviceParentCategories, setServiceParentCategories] = useState<any[]>([]);
+  const [selectedParentFilter, setSelectedParentFilter] = useState<string>('all');
+  const [serviceFormParentId, setServiceFormParentId] = useState<string>('');
+  const [showParentCatModal, setShowParentCatModal] = useState(false);
+  const [parentCatForm, setParentCatForm] = useState({
+    id: '',
+    name_en: '',
+    name_ar: '',
+    slug: '',
+    description_en: '',
+    description_ar: '',
+    icon: 'fas fa-layer-group',
+    order: 0,
+    isActive: true,
+  });
+  const [parentCatSaving, setParentCatSaving] = useState(false);
+  const [parentCatError, setParentCatError] = useState<string | null>(null);
+
   // Category Edit Form States
   const [categoryForm, setCategoryForm] = useState({
     id: '',
@@ -215,6 +236,9 @@ export default function AdminPortal() {
     label_en: '',
     label_ar: '',
     anchorId: '',
+    parentCategoryId: '',
+    order: 0,
+    isActive: true,
   });
 
   // Statistics
@@ -224,6 +248,8 @@ export default function AdminPortal() {
     careersCount: 0,
     applicationsCount: 0,
     pendingApps: 0,
+    contactsCount: 0,
+    newContacts: 0,
     newslettersCount: 0,
   });
 
@@ -619,10 +645,110 @@ export default function AdminPortal() {
     }
   };
 
+  // Load dynamic service parent categories
+  const fetchServiceParentCategories = async () => {
+    try {
+      const res = await fetch('/api/service-parent-categories');
+      if (res.ok) {
+        const json = await res.json();
+        const list = Array.isArray(json) ? json : Array.isArray(json?.data) ? json.data : [];
+        setServiceParentCategories(list);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   useEffect(() => {
     if (!token) return;
     fetchBlogCategories();
+    fetchServiceParentCategories();
   }, [token]);
+
+  const handleParentCategorySave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setParentCatError(null);
+    if (!parentCatForm.name_en.trim()) {
+      setParentCatError('English parent category name is required.');
+      return;
+    }
+    setParentCatSaving(true);
+    try {
+      const isEdit = Boolean(parentCatForm.id);
+      const endpoint = isEdit
+        ? `/api/service-parent-categories/${parentCatForm.id}`
+        : '/api/service-parent-categories';
+      const method = isEdit ? 'PUT' : 'POST';
+      const res = await fetch(endpoint, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          name_en: parentCatForm.name_en.trim(),
+          name_ar: parentCatForm.name_ar.trim() || parentCatForm.name_en.trim(),
+          slug: parentCatForm.slug.trim(),
+          description_en: parentCatForm.description_en.trim(),
+          description_ar: parentCatForm.description_ar.trim(),
+          icon: parentCatForm.icon.trim() || 'fas fa-layer-group',
+          order: Number(parentCatForm.order) || 0,
+          isActive: parentCatForm.isActive,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || 'Failed to save parent category.');
+      }
+      await Promise.all([fetchServiceParentCategories(), fetchDashboardData()]);
+      showToast(
+        'success',
+        isEdit ? 'Parent Category Updated' : 'Parent Category Created',
+        `"${parentCatForm.name_en.trim()}" saved successfully.`
+      );
+      setParentCatForm({
+        id: '',
+        name_en: '',
+        name_ar: '',
+        slug: '',
+        description_en: '',
+        description_ar: '',
+        icon: 'fas fa-layer-group',
+        order: 0,
+        isActive: true,
+      });
+      setShowParentCatModal(false);
+    } catch (err: any) {
+      setParentCatError(err?.message || 'Failed to save parent category.');
+    } finally {
+      setParentCatSaving(false);
+    }
+  };
+
+  const handleParentCategoryDelete = (parent: any) => {
+    triggerConfirm(
+      'Delete Parent Category',
+      `Are you sure you want to delete "${parent.name_en}"? Its sub-categories will remain intact and become unassigned.`,
+      async () => {
+        try {
+          const res = await fetch(`/api/service-parent-categories/${parent.id}`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (res.ok) {
+            await Promise.all([fetchServiceParentCategories(), fetchDashboardData()]);
+            if (selectedParentFilter === parent.id) setSelectedParentFilter('all');
+            showToast('success', 'Parent Category Deleted', `"${parent.name_en}" removed.`);
+          } else {
+            const data = await res.json().catch(() => ({}));
+            showToast('error', 'Delete Failed', data.message || 'Could not delete parent category.');
+          }
+        } catch (err: any) {
+          showToast('error', 'Delete Failed', err?.message || 'Network error.');
+        }
+      }
+    );
+  };
 
   const handleBlogCategorySave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -698,13 +824,14 @@ export default function AdminPortal() {
     try {
       const headers = { Authorization: `Bearer ${token}` };
 
-      const [servicesRes, blogsRes, careersRes, applicationsRes, categoriesRes, newslettersRes] = await Promise.all([
+      const [servicesRes, blogsRes, careersRes, applicationsRes, categoriesRes, newslettersRes, contactsRes] = await Promise.all([
         fetch('/api/services', { headers }),
         fetch('/api/blogs', { headers }),
         fetch('/api/careers', { headers }),
         fetch('/api/applications', { headers }),
         fetch('/api/service-categories', { headers }),
         fetch('/api/newsletters', { headers }),
+        fetch('/api/contacts', { headers }).catch(() => null),
       ]);
 
       if (servicesRes.ok && blogsRes.ok && careersRes.ok && applicationsRes.ok && categoriesRes.ok) {
@@ -714,6 +841,8 @@ export default function AdminPortal() {
         const aData = await applicationsRes.json();
         const catData = await categoriesRes.json();
         const nlData = newslettersRes.ok ? await newslettersRes.json() : [];
+        const ctData = contactsRes && contactsRes.ok ? await contactsRes.json().catch(() => []) : [];
+        const contactsList = Array.isArray(ctData) ? ctData : [];
 
         setServices(sData);
         setBlogs(bData);
@@ -721,14 +850,18 @@ export default function AdminPortal() {
         setApplications(aData);
         setServiceCategories(catData);
         setNewsletters(nlData);
+        setContacts(contactsList);
 
         const pending = aData.filter((a: any) => a.status === 'pending').length;
+        const newContacts = contactsList.filter((c: any) => (c.status || 'new') === 'new').length;
         setStats({
           servicesCount: sData.length,
           blogsCount: bData.length,
           careersCount: cData.length,
           applicationsCount: aData.length,
           pendingApps: pending,
+          contactsCount: contactsList.length,
+          newContacts,
           newslettersCount: nlData.length,
         });
       } else if (servicesRes.status === 403 || blogsRes.status === 403) {
@@ -1202,9 +1335,64 @@ export default function AdminPortal() {
 
       setFormSuccess(editingId ? 'Service category updated successfully!' : 'Service category created successfully!');
       fetchDashboardData();
+      fetchServiceParentCategories();
       setTimeout(() => setShowFormModal(false), 1500);
     } catch (err: any) {
       setFormError(err.message || 'Operation failed');
+    }
+  };
+
+  const toggleParentCategoryActive = async (parent: any) => {
+    const nextActive = parent.isActive === false;
+    try {
+      const res = await fetch(`/api/service-parent-categories/${parent.id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ isActive: nextActive }),
+      });
+      if (res.ok) {
+        await Promise.all([fetchServiceParentCategories(), fetchDashboardData()]);
+        showToast(
+          'success',
+          nextActive ? 'Parent Category Enabled' : 'Parent Category Hidden',
+          `"${parent.name_en}" is now ${nextActive ? 'visible' : 'hidden'} on public pages.`
+        );
+      } else {
+        const data = await res.json().catch(() => ({}));
+        showToast('error', 'Toggle Failed', data.message || 'Could not update visibility.');
+      }
+    } catch (err: any) {
+      showToast('error', 'Toggle Failed', err?.message || 'Network error.');
+    }
+  };
+
+  const toggleSubCategoryActive = async (cat: any) => {
+    const nextActive = cat.isActive === false;
+    try {
+      const res = await fetch(`/api/service-categories/${cat.id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ isActive: nextActive }),
+      });
+      if (res.ok) {
+        await Promise.all([fetchDashboardData(), fetchServiceParentCategories()]);
+        showToast(
+          'success',
+          nextActive ? 'Category Enabled' : 'Category Hidden',
+          `"${cat.label_en}" is now ${nextActive ? 'visible' : 'hidden'} on public pages.`
+        );
+      } else {
+        const data = await res.json().catch(() => ({}));
+        showToast('error', 'Toggle Failed', data.message || 'Could not update visibility.');
+      }
+    } catch (err: any) {
+      showToast('error', 'Toggle Failed', err?.message || 'Network error.');
     }
   };
 
@@ -1628,6 +1816,7 @@ export default function AdminPortal() {
               { id: 'blogs', label: 'Blogs Desk', icon: 'fas fa-edit' },
               { id: 'careers', label: 'Careers Desk', icon: 'fas fa-briefcase' },
               { id: 'applications', label: 'Applications', icon: 'fas fa-users' },
+              { id: 'contacts', label: 'Contact Inquiries', icon: 'fas fa-envelope-open-text', badge: stats.newContacts },
               { id: 'newsletter', label: 'Newsletter', icon: 'fas fa-envelope' },
               { id: 'portfolio', label: 'Portfolio Manager', icon: 'fas fa-layer-group' },
               { id: 'client-partner', label: 'Clients & Partners', icon: 'fas fa-handshake' },
@@ -1649,7 +1838,12 @@ export default function AdminPortal() {
                   }`}
               >
                 <i className={`${t.icon} w-5 text-center shrink-0`} />
-                <span className="whitespace-nowrap truncate">{t.label}</span>
+                <span className="whitespace-nowrap truncate flex-1 text-left">{t.label}</span>
+                {typeof (t as any).badge === 'number' && (t as any).badge > 0 && (
+                  <span className="rounded-full bg-emerald-500/20 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-mono font-bold text-emerald-300">
+                    {(t as any).badge}
+                  </span>
+                )}
               </button>
             ))}
           </nav>
@@ -1682,27 +1876,30 @@ export default function AdminPortal() {
             </h1>
 
             {/* Glowing Statistics Counters */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-6 mb-10">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-5 mb-10">
               {[
-                { title: 'Total Services', count: stats.servicesCount, icon: 'fas fa-cogs', color: 'border-blue-500/20 text-blue-400' },
-                { title: 'Published Blogs', count: stats.blogsCount, icon: 'fas fa-edit', color: 'border-amber-500/20 text-amber-400' },
-                { title: 'Active Careers', count: stats.careersCount, icon: 'fas fa-briefcase', color: 'border-purple-500/20 text-purple-400' },
-                { title: 'Applications Received', count: stats.applicationsCount, icon: 'fas fa-users', color: 'border-corematrix-green700/20 text-corematrix-green400', glow: true },
-                { title: 'Newsletter Subscribers', count: stats.newslettersCount, icon: 'fas fa-envelope', color: 'border-teal-500/20 text-teal-400' },
+                { title: 'Total Services', count: stats.servicesCount, icon: 'fas fa-cogs', color: 'border-blue-500/20 text-blue-400', tab: 'services' as Tab },
+                { title: 'Published Blogs', count: stats.blogsCount, icon: 'fas fa-edit', color: 'border-amber-500/20 text-amber-400', tab: 'blogs' as Tab },
+                { title: 'Active Careers', count: stats.careersCount, icon: 'fas fa-briefcase', color: 'border-purple-500/20 text-purple-400', tab: 'careers' as Tab },
+                { title: 'Applications Received', count: stats.applicationsCount, icon: 'fas fa-users', color: 'border-corematrix-green700/20 text-corematrix-green400', glow: true, tab: 'applications' as Tab },
+                { title: 'Contact Inquiries', count: stats.contactsCount, icon: 'fas fa-envelope-open-text', color: 'border-emerald-500/25 text-emerald-400', glow: true, tab: 'contacts' as Tab },
+                { title: 'Newsletter Subscribers', count: stats.newslettersCount, icon: 'fas fa-envelope', color: 'border-teal-500/20 text-teal-400', tab: 'newsletter' as Tab },
               ].map((c, i) => (
-                <div
+                <button
                   key={i}
-                  className={`relative overflow-hidden rounded-2xl border ${c.color} bg-corematrix-card p-6 ${c.glow ? 'shadow-lg shadow-corematrix-green900/10' : ''
+                  type="button"
+                  onClick={() => setActiveTab(c.tab)}
+                  className={`text-left relative overflow-hidden rounded-2xl border ${c.color} bg-corematrix-card p-5 cursor-pointer hover:border-corematrix-green500/40 transition ${c.glow ? 'shadow-lg shadow-corematrix-green900/10' : ''
                     }`}
                 >
-                  <div className="flex justify-between items-start">
+                  <div className="flex justify-between items-start gap-2">
                     <div>
-                      <p className="text-xs text-corematrix-textMuted uppercase tracking-wider font-semibold">{c.title}</p>
+                      <p className="text-[11px] text-corematrix-textMuted uppercase tracking-wider font-semibold">{c.title}</p>
                       <h3 className="text-3xl font-bold mt-2 font-display">{c.count}</h3>
                     </div>
                     <i className={`${c.icon} text-xl opacity-80`} />
                   </div>
-                </div>
+                </button>
               ))}
             </div>
 
@@ -2652,85 +2849,293 @@ export default function AdminPortal() {
           );
         })()}
 
-        {/* SERVICE CATEGORIES PANEL */}
-        {activeTab === 'categories' && (
-          <div>
-            <div className="flex justify-between items-center mb-8">
-              <h1 style={{ fontFamily: 'var(--font-display)' }} className="text-3xl font-extrabold uppercase tracking-tight">
-                Service Categories Panel
-              </h1>
-              <button
-                onClick={() => {
-                  setEditingId(null);
-                  setCategoryForm({
-                    id: '',
-                    filterKey: '',
-                    label_en: '',
-                    label_ar: '',
-                    anchorId: '',
-                  });
-                  setFormError(null);
-                  setFormSuccess(null);
-                  setShowFormModal(true);
-                }}
-                className="rounded-lg bg-corematrix-green700 px-5 py-2.5 text-sm font-semibold hover:bg-corematrix-green500 transition cursor-pointer"
-              >
-                + Add New Category
-              </button>
-            </div>
+        {/* SERVICE CATEGORIES PANEL (Parent Categories -> Sub-Categories Hierarchy) */}
+        {activeTab === 'categories' && (() => {
+          const filteredSubCats = serviceCategories.filter((cat) =>
+            selectedParentFilter === 'all'
+              ? true
+              : selectedParentFilter === 'unassigned'
+                ? !cat.parentCategoryId
+                : cat.parentCategoryId === selectedParentFilter
+          );
 
-            {/* List Service Categories */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              {serviceCategories.map((cat) => (
-                <div key={cat.id} className="rounded-2xl border border-corematrix-border bg-corematrix-card p-6 flex flex-col justify-between hover:border-corematrix-border2 transition">
+          return (
+            <div className="space-y-10">
+              {/* SECTION 1: PARENT CATEGORIES */}
+              <div>
+                <div className="flex flex-wrap justify-between items-center gap-4 mb-6">
                   <div>
-                    <div className="flex justify-between items-center mb-4">
-                      <span className="text-xs uppercase font-mono font-bold tracking-wider px-2 py-0.5 rounded bg-corematrix-green900/30 text-corematrix-green400 border border-corematrix-green700/20">
-                        Key: {cat.filterKey}
-                      </span>
-                      <span className="text-[10px] uppercase font-mono text-corematrix-textMuted">
-                        Anchor: #{cat.anchorId}
-                      </span>
-                    </div>
-                    <h3 className="font-semibold text-base">{cat.label_en}</h3>
-                    <p className="text-xs text-corematrix-textSecondary font-light mt-1 text-right">{cat.label_ar}</p>
+                    <h1 style={{ fontFamily: 'var(--font-display)' }} className="text-3xl font-extrabold uppercase tracking-tight">
+                      Service Hierarchy Panel
+                    </h1>
+                    <p className="text-xs text-corematrix-textMuted mt-1">
+                      Parent Category → Sub-Categories → Services (powers the 3-column Services Mega Menu dynamically)
+                    </p>
                   </div>
-
-                  <div className="mt-6 flex justify-end gap-2 border-t border-corematrix-border pt-4">
-                    <button
-                      onClick={() => {
-                        setEditingId(cat.id);
-                        setCategoryForm({
-                          id: cat.id,
-                          filterKey: cat.filterKey,
-                          label_en: cat.label_en,
-                          label_ar: cat.label_ar,
-                          anchorId: cat.anchorId,
-                        });
-                        setFormError(null);
-                        setFormSuccess(null);
-                        setShowFormModal(true);
-                      }}
-                      className="px-3 py-1.5 rounded-lg border border-corematrix-border hover:border-corematrix-green400/30 text-xs font-semibold transition cursor-pointer"
-                    >
-                      ✏️ Edit
-                    </button>
-                    <button
-                      onClick={() => deleteCategory(cat.id)}
-                      className="px-3 py-1.5 rounded-lg border border-red-500/20 bg-red-950/10 hover:bg-red-900/20 text-red-400 text-xs font-semibold transition cursor-pointer"
-                    >
-                      🗑️ Delete
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setParentCatError(null);
+                      setParentCatForm({
+                        id: '',
+                        name_en: '',
+                        name_ar: '',
+                        slug: '',
+                        description_en: '',
+                        description_ar: '',
+                        icon: 'fas fa-layer-group',
+                        order: serviceParentCategories.length + 1,
+                        isActive: true,
+                      });
+                      setShowParentCatModal(true);
+                    }}
+                    className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold hover:bg-blue-500 transition cursor-pointer"
+                  >
+                    + Add Parent Category
+                  </button>
                 </div>
-              ))}
-            </div>
 
-            {serviceCategories.length === 0 && (
-              <p className="text-center text-corematrix-textMuted py-12">No service categories found.</p>
-            )}
-          </div>
-        )}
+                <h2 className="text-xs font-bold uppercase tracking-widest text-blue-300 mb-3">
+                  1. Parent Categories ({serviceParentCategories.length})
+                </h2>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                  {serviceParentCategories.map((parent) => {
+                    const childSubs = serviceCategories.filter((c) => c.parentCategoryId === parent.id);
+                    const totalSvcs = services.filter((s) => childSubs.some((c) => c.filterKey === s.category)).length;
+                    const isSelected = selectedParentFilter === parent.id;
+                    const isVisible = parent.isActive !== false;
+                    return (
+                      <div
+                        key={parent.id}
+                        className={`rounded-2xl border p-5 flex flex-col justify-between transition ${
+                          !isVisible
+                            ? 'border-corematrix-border/60 bg-corematrix-card/50 opacity-75'
+                            : isSelected
+                              ? 'border-blue-400/60 bg-blue-950/20 shadow-lg'
+                              : 'border-corematrix-border bg-corematrix-card hover:border-corematrix-border2'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-2 mb-3">
+                            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/30 bg-blue-950/40 text-blue-300">
+                              <i className={parent.icon || 'fas fa-layer-group'} />
+                            </span>
+                            <div className="flex flex-wrap justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => toggleParentCategoryActive(parent)}
+                                title={isVisible ? 'Click to hide from public pages' : 'Click to show on public pages'}
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider cursor-pointer transition ${
+                                  isVisible
+                                    ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/50'
+                                    : 'border-red-500/30 bg-red-950/40 text-red-300 hover:bg-red-900/50'
+                                }`}
+                              >
+                                <span className={`h-1.5 w-1.5 rounded-full ${isVisible ? 'bg-emerald-400' : 'bg-red-400'}`} />
+                                {isVisible ? 'Visible' : 'Hidden'}
+                              </button>
+                              <span className="rounded-full border border-blue-500/25 bg-blue-950/40 px-2 py-0.5 text-[10px] font-mono text-blue-300">
+                                {childSubs.length} subs
+                              </span>
+                              <span className="rounded-full border border-corematrix-green700/25 bg-corematrix-green900/30 px-2 py-0.5 text-[10px] font-mono text-corematrix-green400">
+                                {totalSvcs} svcs
+                              </span>
+                            </div>
+                          </div>
+                          <h3 className="font-bold text-base text-corematrix-textPrimary">{parent.name_en}</h3>
+                          <p className="text-xs text-corematrix-textSecondary font-light mt-0.5 text-right">{parent.name_ar}</p>
+                          <p className="text-[11px] font-mono text-corematrix-textDim mt-2">Slug: {parent.slug}</p>
+                        </div>
+
+                        <div className="mt-4 pt-3 border-t border-corematrix-border flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedParentFilter(isSelected ? 'all' : parent.id)}
+                            className="text-[11px] font-semibold text-blue-300 hover:text-blue-200 cursor-pointer"
+                          >
+                            {isSelected ? 'Show all subs' : 'Filter sub-categories →'}
+                          </button>
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setParentCatError(null);
+                                setParentCatForm({
+                                  id: parent.id,
+                                  name_en: parent.name_en,
+                                  name_ar: parent.name_ar || '',
+                                  slug: parent.slug,
+                                  description_en: parent.description_en || '',
+                                  description_ar: parent.description_ar || '',
+                                  icon: parent.icon || 'fas fa-layer-group',
+                                  order: parent.order || 0,
+                                  isActive: parent.isActive !== false,
+                                });
+                                setShowParentCatModal(true);
+                              }}
+                              className="px-2.5 py-1 rounded-md border border-corematrix-border text-[11px] font-semibold hover:border-blue-400/40 cursor-pointer"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleParentCategoryDelete(parent)}
+                              className="px-2.5 py-1 rounded-md border border-red-500/20 bg-red-950/20 text-red-400 text-[11px] font-semibold hover:bg-red-900/30 cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* SECTION 2: SUB-CATEGORIES */}
+              <div>
+                <div className="flex flex-wrap justify-between items-center gap-4 mb-4">
+                  <h2 className="text-xs font-bold uppercase tracking-widest text-corematrix-green400">
+                    2. Sub-Categories ({filteredSubCats.length})
+                  </h2>
+                  <button
+                    onClick={() => {
+                      setEditingId(null);
+                      const defaultParentId =
+                        selectedParentFilter !== 'all' && selectedParentFilter !== 'unassigned'
+                          ? selectedParentFilter
+                          : serviceParentCategories[0]?.id || '';
+                      setCategoryForm({
+                        id: '',
+                        filterKey: '',
+                        label_en: '',
+                        label_ar: '',
+                        anchorId: '',
+                        parentCategoryId: defaultParentId,
+                        order: serviceCategories.length + 1,
+                        isActive: true,
+                      });
+                      setFormError(null);
+                      setFormSuccess(null);
+                      setShowFormModal(true);
+                    }}
+                    className="rounded-lg bg-corematrix-green700 px-5 py-2.5 text-sm font-semibold hover:bg-corematrix-green500 transition cursor-pointer"
+                  >
+                    + Add Sub-Category
+                  </button>
+                </div>
+
+                {/* Parent filter pills */}
+                <div className="flex flex-wrap gap-2 mb-5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedParentFilter('all')}
+                    className={`rounded-full border px-3 py-1 text-[11px] font-semibold cursor-pointer ${
+                      selectedParentFilter === 'all'
+                        ? 'border-corematrix-green500/50 bg-corematrix-green900/30 text-corematrix-green400'
+                        : 'border-corematrix-border bg-corematrix-card text-corematrix-textMuted'
+                    }`}
+                  >
+                    All ({serviceCategories.length})
+                  </button>
+                  {serviceParentCategories.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setSelectedParentFilter(p.id)}
+                      className={`rounded-full border px-3 py-1 text-[11px] font-semibold cursor-pointer ${
+                        selectedParentFilter === p.id
+                          ? 'border-blue-400/50 bg-blue-950/30 text-blue-300'
+                          : 'border-corematrix-border bg-corematrix-card text-corematrix-textMuted'
+                      }`}
+                    >
+                      {p.name_en} ({serviceCategories.filter((c) => c.parentCategoryId === p.id).length})
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  {filteredSubCats.map((cat) => {
+                    const parentObj = serviceParentCategories.find((p) => p.id === cat.parentCategoryId) || cat.parentCategory;
+                    const svcCount = services.filter((s) => s.category === cat.filterKey).length;
+                    const isVisible = cat.isActive !== false;
+                    return (
+                      <div key={cat.id} className={`rounded-2xl border p-6 flex flex-col justify-between transition ${isVisible ? 'border-corematrix-border bg-corematrix-card hover:border-corematrix-border2' : 'border-corematrix-border/60 bg-corematrix-card/50 opacity-75'}`}>
+                        <div>
+                          <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
+                            <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-blue-950/40 text-blue-300 border border-blue-500/25">
+                              Parent: {parentObj ? parentObj.name_en : 'Unassigned'}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => toggleSubCategoryActive(cat)}
+                                title={isVisible ? 'Click to hide from public pages' : 'Click to show on public pages'}
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider cursor-pointer transition ${
+                                  isVisible
+                                    ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/50'
+                                    : 'border-red-500/30 bg-red-950/40 text-red-300 hover:bg-red-900/50'
+                                }`}
+                              >
+                                <span className={`h-1.5 w-1.5 rounded-full ${isVisible ? 'bg-emerald-400' : 'bg-red-400'}`} />
+                                {isVisible ? 'Visible' : 'Hidden'}
+                              </button>
+                              <span className="text-[10px] uppercase font-mono text-corematrix-textMuted">
+                                {svcCount} services
+                              </span>
+                            </div>
+                          </div>
+                          <h3 className="font-semibold text-base">{cat.label_en}</h3>
+                          <p className="text-xs text-corematrix-textSecondary font-light mt-1 text-right">{cat.label_ar}</p>
+                          <div className="flex flex-wrap gap-3 mt-3 text-[10px] font-mono text-corematrix-textDim">
+                            <span>Key: {cat.filterKey}</span>
+                            <span>Anchor: #{cat.anchorId}</span>
+                          </div>
+                        </div>
+
+                        <div className="mt-5 flex justify-end gap-2 border-t border-corematrix-border pt-4">
+                          <button
+                            onClick={() => {
+                              setEditingId(cat.id);
+                              setCategoryForm({
+                                id: cat.id,
+                                filterKey: cat.filterKey,
+                                label_en: cat.label_en,
+                                label_ar: cat.label_ar,
+                                anchorId: cat.anchorId,
+                                parentCategoryId: cat.parentCategoryId || '',
+                                order: cat.order || 0,
+                                isActive: cat.isActive !== false,
+                              });
+                              setFormError(null);
+                              setFormSuccess(null);
+                              setShowFormModal(true);
+                            }}
+                            className="px-3 py-1.5 rounded-lg border border-corematrix-border hover:border-corematrix-green400/30 text-xs font-semibold transition cursor-pointer"
+                          >
+                            ✏️ Edit
+                          </button>
+                          <button
+                            onClick={() => deleteCategory(cat.id)}
+                            className="px-3 py-1.5 rounded-lg border border-red-500/20 bg-red-950/10 hover:bg-red-900/20 text-red-400 text-xs font-semibold transition cursor-pointer"
+                          >
+                            🗑️ Delete
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {filteredSubCats.length === 0 && (
+                  <p className="text-center text-corematrix-textMuted py-10 text-sm">
+                    No sub-categories found for this parent category yet. Click &ldquo;+ Add Sub-Category&rdquo; above.
+                  </p>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* --- MODAL FORM EDITOR PANEL --- */}
         {showFormModal && (
@@ -2843,23 +3248,59 @@ export default function AdminPortal() {
                   </div>
 
                   {/* SUBTAB 1: GENERAL */}
-                  {modalSubTab === 'basic' && (
+                  {modalSubTab === 'basic' && (() => {
+                    const currentSubObj = serviceCategories.find((c) => c.filterKey === serviceForm.category);
+                    const effectiveParentId = serviceFormParentId || currentSubObj?.parentCategoryId || '';
+                    const availableSubs = effectiveParentId
+                      ? serviceCategories.filter((c) => c.parentCategoryId === effectiveParentId)
+                      : serviceCategories;
+
+                    return (
                     <div className="space-y-4 text-left">
-                      <div className="grid grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                          <label className="mb-2 block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">Category *</label>
+                          <label className="mb-2 block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">Parent Category</label>
+                          <select
+                            value={effectiveParentId}
+                            onChange={(e) => {
+                              const nextParentId = e.target.value;
+                              setServiceFormParentId(nextParentId);
+                              const matchingSubs = nextParentId
+                                ? serviceCategories.filter((c) => c.parentCategoryId === nextParentId)
+                                : serviceCategories;
+                              if (matchingSubs.length > 0 && !matchingSubs.some((c) => c.filterKey === serviceForm.category)) {
+                                setServiceForm({ ...serviceForm, category: matchingSubs[0].filterKey });
+                              }
+                            }}
+                            className="w-full rounded-xl border-[1.5px] border-corematrix-border bg-corematrix-card2 px-4 py-3 text-sm text-corematrix-textPrimary outline-none focus:border-blue-400"
+                          >
+                            <option value="">All Parent Categories</option>
+                            {serviceParentCategories.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name_en}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="mb-2 block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">Sub-Category *</label>
                           <select
                             value={serviceForm.category}
                             onChange={(e) => setServiceForm({ ...serviceForm, category: e.target.value })}
                             className="w-full rounded-xl border-[1.5px] border-corematrix-border bg-corematrix-card2 px-4 py-3 text-sm text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
                           >
-                            {serviceCategories.map((cat) => (
+                            {availableSubs.map((cat) => (
                               <option key={cat.id} value={cat.filterKey}>
                                 {cat.label_en} ({cat.filterKey})
                               </option>
                             ))}
+                            {serviceForm.category && !availableSubs.some((c) => c.filterKey === serviceForm.category) && (
+                              <option value={serviceForm.category}>{serviceForm.category}</option>
+                            )}
                           </select>
                         </div>
+                      </div>
+                      <div className="grid grid-cols-1 gap-4">
                         <div>
                           <label className="mb-2 block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">Card Icon Class (FontAwesome / Emoji) *</label>
                           <input
@@ -2957,7 +3398,8 @@ export default function AdminPortal() {
                         </div>
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {/* SUBTAB 2: HERO SECTION */}
                   {modalSubTab === 'hero' && (
@@ -4161,9 +4603,26 @@ export default function AdminPortal() {
                 </form>
               )}
 
-              {/* CATEGORIES FORM */}
+              {/* CATEGORIES FORM (Sub-Category linked to Parent Category) */}
               {activeTab === 'categories' && (
                 <form onSubmit={handleCategorySubmit} className="space-y-6">
+                  <div>
+                    <label className="mb-2 block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">Parent Category *</label>
+                    <select
+                      required
+                      value={categoryForm.parentCategoryId}
+                      onChange={(e) => setCategoryForm({ ...categoryForm, parentCategoryId: e.target.value })}
+                      className="w-full rounded-xl border-[1.5px] border-corematrix-border bg-corematrix-card2 px-4 py-3 text-sm text-corematrix-textPrimary outline-none focus:border-blue-400"
+                    >
+                      <option value="">Select Parent Category...</option>
+                      {serviceParentCategories.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name_en} ({p.name_ar})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <label className="mb-2 block text-xs font-semibold text-corematrix-textMuted uppercase tracking-wider">English Label *</label>
@@ -4224,6 +4683,37 @@ export default function AdminPortal() {
                         className="w-full rounded-xl border-[1.5px] border-corematrix-border bg-corematrix-card2 px-4 py-3 text-sm text-corematrix-textPrimary outline-none focus:border-corematrix-green700"
                       />
                     </div>
+                  </div>
+
+                  {/* Enable / Disable Toggle for Public Visibility */}
+                  <div className="flex items-center justify-between gap-4 rounded-xl border border-corematrix-border bg-corematrix-card2/70 px-4 py-3">
+                    <div>
+                      <p className="text-xs font-bold uppercase tracking-wider text-corematrix-textPrimary">
+                        Show on Public Pages
+                      </p>
+                      <p className="text-[11px] text-corematrix-textMuted mt-0.5">
+                        {categoryForm.isActive
+                          ? 'Visible in the Services Mega Menu and /services page.'
+                          : 'Hidden from all public pages (still editable in Admin).'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={categoryForm.isActive}
+                      onClick={() => setCategoryForm((prev) => ({ ...prev, isActive: !prev.isActive }))}
+                      className={`relative inline-flex h-7 w-14 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                        categoryForm.isActive
+                          ? 'border-emerald-400/50 bg-emerald-600'
+                          : 'border-corematrix-border bg-corematrix-card'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                          categoryForm.isActive ? 'translate-x-8' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
                   </div>
 
                   <button
@@ -5441,6 +5931,22 @@ export default function AdminPortal() {
           </div>
         )}
 
+        {/* CONTACT INQUIRIES TAB */}
+        {activeTab === 'contacts' && (
+          <ContactsAdminSection
+            contacts={contacts}
+            token={token || ''}
+            onRefresh={fetchDashboardData}
+            showToast={(message, type) =>
+              showToast(
+                type || 'success',
+                type === 'error' ? 'Error' : type === 'warning' ? 'Notice' : 'Success',
+                message
+              )
+            }
+          />
+        )}
+
         {/* NEWSLETTER TAB */}
         {activeTab === 'newsletter' && (
           <div>
@@ -6208,6 +6714,187 @@ export default function AdminPortal() {
         )}
 
       </main>
+
+      {/* Parent Service Category Pop-Up Modal */}
+      {showParentCatModal && (
+        <div
+          className="fixed inset-0 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          style={{ zIndex: 9990 }}
+          onClick={() => setShowParentCatModal(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl border border-corematrix-border bg-corematrix-card p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 pb-4 border-b border-corematrix-border">
+              <div>
+                <h3 className="text-lg font-bold text-corematrix-textPrimary">
+                  {parentCatForm.id ? 'Edit Parent Category' : 'Add Parent Category'}
+                </h3>
+                <p className="text-xs text-corematrix-textMuted mt-0.5">
+                  Top-level division shown in Column 1 of the Services Mega Menu.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowParentCatModal(false)}
+                className="rounded-lg border border-corematrix-border px-2.5 py-1 text-xs text-corematrix-textMuted hover:text-white cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleParentCategorySave} className="mt-4 space-y-4">
+              {parentCatError && (
+                <div className="rounded-lg border border-red-500/30 bg-red-950/30 px-3 py-2 text-xs text-red-300">
+                  {parentCatError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-corematrix-textMuted">
+                    Name (EN) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={parentCatForm.name_en}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const autoSlug = val
+                        .toLowerCase()
+                        .replace(/[^a-z0-9]+/g, '-')
+                        .replace(/(^-|-$)+/g, '');
+                      setParentCatForm((prev) => ({
+                        ...prev,
+                        name_en: val,
+                        slug: prev.id ? prev.slug : autoSlug,
+                      }));
+                    }}
+                    placeholder="e.g. Infrastructure & Civil"
+                    className="w-full rounded-lg border border-corematrix-border bg-corematrix-card2 px-3 py-2 text-xs text-corematrix-textPrimary outline-none focus:border-blue-400"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-corematrix-textMuted">
+                    Name (AR)
+                  </label>
+                  <input
+                    type="text"
+                    dir="rtl"
+                    value={parentCatForm.name_ar}
+                    onChange={(e) => setParentCatForm((prev) => ({ ...prev, name_ar: e.target.value }))}
+                    placeholder="البنية التحتية والأعمال المدنية"
+                    className="w-full rounded-lg border border-corematrix-border bg-corematrix-card2 px-3 py-2 text-xs text-corematrix-textPrimary outline-none focus:border-blue-400 text-right"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-corematrix-textMuted">
+                    Slug *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={parentCatForm.slug}
+                    onChange={(e) => setParentCatForm((prev) => ({ ...prev, slug: e.target.value }))}
+                    placeholder="infrastructure-civil"
+                    className="w-full rounded-lg border border-corematrix-border bg-corematrix-card2 px-3 py-2 text-xs font-mono text-corematrix-textPrimary outline-none focus:border-blue-400"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-corematrix-textMuted">
+                    Order
+                  </label>
+                  <input
+                    type="number"
+                    value={parentCatForm.order}
+                    onChange={(e) => setParentCatForm((prev) => ({ ...prev, order: Number(e.target.value) || 0 }))}
+                    className="w-full rounded-lg border border-corematrix-border bg-corematrix-card2 px-3 py-2 text-xs text-corematrix-textPrimary outline-none focus:border-blue-400"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-corematrix-textMuted">
+                  Icon Class (FontAwesome / Emoji)
+                </label>
+                <input
+                  type="text"
+                  value={parentCatForm.icon}
+                  onChange={(e) => setParentCatForm((prev) => ({ ...prev, icon: e.target.value }))}
+                  placeholder="fas fa-hard-hat"
+                  className="w-full rounded-lg border border-corematrix-border bg-corematrix-card2 px-3 py-2 text-xs text-corematrix-textPrimary outline-none focus:border-blue-400"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-corematrix-textMuted">
+                  Short Description (EN)
+                </label>
+                <textarea
+                  rows={2}
+                  value={parentCatForm.description_en}
+                  onChange={(e) => setParentCatForm((prev) => ({ ...prev, description_en: e.target.value }))}
+                  placeholder="Brief summary for this division..."
+                  className="w-full rounded-lg border border-corematrix-border bg-corematrix-card2 px-3 py-2 text-xs text-corematrix-textPrimary outline-none focus:border-blue-400 resize-none"
+                />
+              </div>
+
+              {/* Enable / Disable Toggle for Public Visibility */}
+              <div className="flex items-center justify-between gap-4 rounded-xl border border-corematrix-border bg-corematrix-card2/70 px-4 py-3">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-corematrix-textPrimary">
+                    Show on Public Pages
+                  </p>
+                  <p className="text-[11px] text-corematrix-textMuted mt-0.5">
+                    {parentCatForm.isActive
+                      ? 'Visible in Column 1 of the Services Mega Menu.'
+                      : 'Hidden along with all its sub-categories on public pages.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={parentCatForm.isActive}
+                  onClick={() => setParentCatForm((prev) => ({ ...prev, isActive: !prev.isActive }))}
+                  className={`relative inline-flex h-7 w-14 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                    parentCatForm.isActive
+                      ? 'border-emerald-400/50 bg-emerald-600'
+                      : 'border-corematrix-border bg-corematrix-card'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                      parentCatForm.isActive ? 'translate-x-8' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowParentCatModal(false)}
+                  className="rounded-lg border border-corematrix-border px-4 py-2 text-xs font-semibold text-corematrix-textSecondary hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={parentCatSaving}
+                  className="rounded-lg bg-blue-600 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-500 transition disabled:opacity-50 cursor-pointer"
+                >
+                  {parentCatSaving ? 'Saving...' : parentCatForm.id ? 'Update Parent Category' : 'Create Parent Category'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Manage Blog Categories Pop-Up Modal */}
       {showBlogCatModal && (

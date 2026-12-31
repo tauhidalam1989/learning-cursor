@@ -1,7 +1,6 @@
 import { serviceJsonLd } from '@/lib/seo/jsonld';
 import { siteUrl } from '@/lib/seo';
 import { ServicesHeroSection } from '@/sections/services/ServicesHeroSection';
-import { ServiceFilterNav } from '@/sections/services/ServiceFilterNav';
 import { MainServicesSection } from '@/sections/services/MainServicesSection';
 import { TechSolutionsSection } from '@/sections/services/TechSolutionsSection';
 import { HowWeWorkSection } from '@/sections/services/HowWeWorkSection';
@@ -55,10 +54,7 @@ export default function ServicesPage() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
       <ServicesHeroSection />
-      <div className="relative">
-        <ServiceFilterNav />
-        <MainServicesSection />
-      </div>
+      <MainServicesSection />
       <TechSolutionsSection />
       <HowWeWorkSection />
       <EngagementModelsSection />

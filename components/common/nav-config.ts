@@ -7,5 +7,6 @@ export const navLinks: NavLink[] = NAV_LINKS;
 /** CTA for Navbar and Footer. */
 export const navCta = {
   label: NAV_CTA.label,
+  labelAr: NAV_CTA.labelAr,
   href: NAV_CTA.href,
 } as const;

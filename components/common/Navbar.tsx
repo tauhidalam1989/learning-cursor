@@ -45,19 +45,26 @@ export function Navbar() {
       className="sticky top-0 z-50 bg-gradient-to-r from-[#031211] via-[#041f18] to-[#02140f] shadow-sm"
       role="banner"
     >
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="flex h-20 items-center justify-between">
+      <div className="mx-auto max-w-[1380px] px-5 sm:px-8 lg:px-12">
+        <div className="flex h-20 items-center justify-between gap-6">
           {/* Logo */}
-          <div className="flex items-center gap-6">
-            <Link href="/" aria-label={t('Go to homepage', 'الذهاب إلى الصفحة الرئيسية')} className="flex items-center">
-              <Image src="/images/logo.svg" alt={t('Corematrix logo', 'شعار كورماتريكس')} width={180} height={40} style={{ width: 'auto', height: 'auto' }} priority />
+          <div className="flex items-center shrink-0">
+            <Link href="/" aria-label={t('Go to homepage', 'الذهاب إلى الصفحة الرئيسية')} className="flex items-center shrink-0">
+              <Image
+                src="/images/logo.svg"
+                alt={t('Corematrix logo', 'شعار كورماتريكس')}
+                width={173}
+                height={40}
+                style={{ width: 'auto', height: '38px' }}
+                priority
+              />
             </Link>
           </div>
 
           {/* Desktop nav */}
-          <nav className="hidden lg:flex lg:items-center lg:gap-10" aria-label={t('Main navigation', 'القائمة الرئيسية')}>
-            <ul className="flex items-center gap-6" role="list">
-              {navLinks.map(({ label, href }) => {
+          <nav className="hidden lg:flex lg:items-center lg:gap-4 xl:gap-6 lg:ms-6 xl:ms-10" aria-label={t('Main navigation', 'القائمة الرئيسية')}>
+            <ul className="flex items-center gap-2.5 xl:gap-4" role="list">
+              {navLinks.map(({ label, href, labelAr }) => {
                 if (href === '/services') {
                   return (
                     <li key={href}>
@@ -65,6 +72,7 @@ export function Navbar() {
                     </li>
                   );
                 }
+                const isMoreWorks = href === '/more-works';
                 const isActive =
                   pathname === href || (href !== '/' && pathname.startsWith(href));
                 return (
@@ -72,13 +80,16 @@ export function Navbar() {
                     <Link
                       href={href}
                       className={
-                        `inline-flex items-center gap-2 px-3 py-2 text-sm font-medium uppercase tracking-wider transition-all duration-300 hover:scale-[1.03] ` +
-                        (isActive
-                          ? 'text-[#149253] border-b-2 border-[#149253]'
-                          : 'text-white/80 hover:text-[#149253]')
+                        isMoreWorks
+                          ? `inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#149253]/50 bg-[#149253]/15 px-3.5 py-1.5 text-xs xl:text-sm font-semibold uppercase tracking-wider text-[#4ade80] transition-all duration-300 hover:bg-[#149253] hover:text-white hover:shadow-[0_0_14px_rgba(20,146,83,0.4)]`
+                          : `inline-flex items-center gap-2 whitespace-nowrap px-2.5 py-2 text-xs xl:text-sm font-medium uppercase tracking-wider transition-all duration-300 hover:scale-[1.03] ` +
+                            (isActive
+                              ? 'text-[#149253] border-b-2 border-[#149253]'
+                              : 'text-white/80 hover:text-[#149253]')
                       }
                     >
-                      {t(label)}
+                      {isMoreWorks && <i className="fas fa-hard-hat text-[11px]" aria-hidden />}
+                      {t(label, labelAr)}
                     </Link>
                   </li>
                 );
@@ -89,14 +100,14 @@ export function Navbar() {
             <div>
               <Link
                 href={navCta.href}
-                className="ml-6 inline-flex items-center justify-center rounded-md border-2 border-[#149253] px-5 py-2 text-sm font-semibold text-white transition-all duration-300 hover:bg-[#149253] hover:shadow-[0_0_15px_rgba(20,146,83,0.4)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#149253] focus-visible:ring-offset-2"
+                className="ml-1 inline-flex items-center justify-center whitespace-nowrap rounded-md border-2 border-[#149253] px-4 py-2 text-xs xl:text-sm font-semibold text-white transition-all duration-300 hover:bg-[#149253] hover:shadow-[0_0_15px_rgba(20,146,83,0.4)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#149253] focus-visible:ring-offset-2"
               >
-                {t(navCta.label)}
+                {t(navCta.label, navCta.labelAr)}
               </Link>
             </div>
 
             {/* Language Switcher Pill */}
-            <div className="ml-6 flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] p-1 backdrop-blur-sm shadow-md">
+            <div className="ml-1 flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] p-1 backdrop-blur-sm shadow-md">
               <button
                 type="button"
                 onClick={() => setLanguage('en')}

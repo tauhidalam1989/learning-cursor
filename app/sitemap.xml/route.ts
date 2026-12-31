@@ -25,6 +25,13 @@ export async function GET() {
     { url: '/portfolio', priority: 0.8, changefreq: 'monthly' },
     { url: '/feedback', priority: 0.3, changefreq: 'monthly' },
     
+    // Non-IT / Contracting division pages
+    { url: '/more-works', priority: 0.9, changefreq: 'weekly' },
+    { url: '/engineering-infrastructure', priority: 0.9, changefreq: 'weekly' },
+    { url: '/facilities-manpower', priority: 0.9, changefreq: 'weekly' },
+    { url: '/projects', priority: 0.8, changefreq: 'weekly' },
+    { url: '/more-works/contact', priority: 0.7, changefreq: 'monthly' },
+
     // Core functional legal pages
     { url: '/privacy', priority: 0.4, changefreq: 'monthly' },
     { url: '/terms', priority: 0.4, changefreq: 'monthly' },

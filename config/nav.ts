@@ -12,6 +12,7 @@ export const NAV_LINKS: NavLink[] = [
   { label: 'PRODUCTS', href: '/products', labelAr: 'المنتجات' },
   { label: 'BLOG', href: '/blog', labelAr: 'المدونة' },
   { label: 'CAREERS', href: '/careers', labelAr: 'الوظائف' },
+  { label: 'MORE WORKS', href: '/more-works', labelAr: 'المزيد من الأعمال' },
 ];
 
 /** CTA for Navbar */

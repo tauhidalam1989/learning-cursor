@@ -27,6 +27,7 @@ export const translations: Record<Language, Record<string, string>> = {
     'PRODUCTS': 'PRODUCTS',
     'BLOG': 'BLOG',
     'CAREERS': 'CAREERS',
+    'MORE WORKS': 'MORE WORKS',
     'PORTFOLIO': 'PORTFOLIO',
     'CONTACT US': 'CONTACT US',
 
@@ -125,6 +126,7 @@ export const translations: Record<Language, Record<string, string>> = {
     'PRODUCTS': 'المنتجات',
     'BLOG': 'المدونة',
     'CAREERS': 'الوظائف',
+    'MORE WORKS': 'المزيد من الأعمال',
     'PORTFOLIO': 'المعرض',
     'CONTACT US': 'اتصل بنا',
 

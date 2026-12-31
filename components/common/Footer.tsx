@@ -59,7 +59,7 @@ export function Footer() {
 
   return (
     <footer
-      className="bg-gradient-to-r from-[#02140f] via-[#032916] to-[#02140f] pt-14 pb-6 text-white sm:pt-16 sm:pb-8 lg:pt-20 lg:pb-10"
+      className="relative overflow-hidden bg-gradient-to-r from-[#02140f] via-[#032916] to-[#02140f] pt-14 pb-0 text-white sm:pt-16 lg:pt-20"
       role="contentinfo"
       aria-label={t('Site footer', 'تذييل الموقع')}
       style={{
@@ -82,7 +82,7 @@ export function Footer() {
             <p className="mt-6 text-sm font-semibold uppercase tracking-wider text-white" style={{ letterSpacing: '0.12em' }}>
               {t('FOLLOW US', 'تابعنا')}
             </p>
-            <div className="mt-4 flex gap-3">
+            <div className="mt-4 flex flex-wrap gap-3">
               {/* Social icons: FontAwesome with green background and brand-colored icons */}
               <a href={siteConfig.facebook} target="_blank" rel="noopener noreferrer" className="flex h-9 w-9 items-center justify-center rounded-full bg-[#052e16] border border-white/5 hover:border-[#1877F2]/30 hover:scale-110 transition-all duration-300" aria-label="Facebook">
                 <i className="fab fa-facebook-f text-sm text-[#1877F2]" />
@@ -92,6 +92,12 @@ export function Footer() {
               </a>
               <a href={siteConfig.linkedin} target="_blank" rel="noopener noreferrer" className="flex h-9 w-9 items-center justify-center rounded-full bg-[#052e16] border border-white/5 hover:border-[#0077B5]/30 hover:scale-110 transition-all duration-300" aria-label="LinkedIn">
                 <i className="fab fa-linkedin-in text-sm text-[#0077B5]" />
+              </a>
+              <a href={siteConfig.youtube} target="_blank" rel="noopener noreferrer" className="flex h-9 w-9 items-center justify-center rounded-full bg-[#052e16] border border-white/5 hover:border-[#FF0000]/30 hover:scale-110 transition-all duration-300" aria-label="YouTube">
+                <i className="fab fa-youtube text-sm text-[#FF0000]" />
+              </a>
+              <a href={siteConfig.google} target="_blank" rel="noopener noreferrer" className="flex h-9 w-9 items-center justify-center rounded-full bg-[#052e16] border border-white/5 hover:border-[#4285F4]/30 hover:scale-110 transition-all duration-300" aria-label="Google">
+                <i className="fab fa-google text-sm text-[#4285F4]" />
               </a>
             </div>
           </div>
@@ -214,7 +220,7 @@ export function Footer() {
         </div>
 
         {/* Bottom Bar */}
-        <div className="mt-8 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-t border-white/6 pt-6">
+        <div className="mt-8 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-t border-white/6 pt-6 pb-4">
           <p className="text-sm text-white/60">
             © {siteConfig.currentYear} {language === 'ar' ? 'كورماتريكس' : siteConfig.name}. {t('All rights reserved.', 'جميع الحقوق محفوظة.')}
           </p>
@@ -228,6 +234,17 @@ export function Footer() {
             </Link>
           ))}
         </div>
+      </div>
+
+      {/* Oversized Bottom Watermark Wordmark: "Corematrix" */}
+      <div
+        aria-hidden="true"
+        dir="ltr"
+        className="pointer-events-none select-none w-full overflow-hidden text-center leading-none -mt-1 sm:-mt-2 -mb-[0.14em]"
+      >
+        <span className="inline-block font-display font-extrabold tracking-[-0.045em] text-[clamp(3.9rem,17.2vw,16.5rem)] leading-[0.82] bg-gradient-to-b from-white/[0.14] via-white/[0.08] to-white/[0.015] bg-clip-text text-transparent whitespace-nowrap px-2">
+          Corematrix
+        </span>
       </div>
     </footer>
   );
