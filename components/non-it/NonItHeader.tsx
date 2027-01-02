@@ -36,8 +36,16 @@ export function NonItHeader({
   const pathname = usePathname() || '/more-works';
   const { language, setLanguage, t } = useLanguage();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
 
   const closeMenu = useCallback(() => setMenuOpen(false), []);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 36);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     document.body.style.overflow = menuOpen ? 'hidden' : '';
@@ -49,13 +57,15 @@ export function NonItHeader({
   const isDark = variant === 'dark';
 
   const headerBg = overlay
-    ? 'absolute top-0 left-0 right-0 z-50 bg-gradient-to-b from-[#022419]/85 via-[#032a1d]/55 to-transparent text-white border-b border-white/[0.08]'
+    ? scrolled || menuOpen
+      ? 'fixed top-0 left-0 right-0 z-50 bg-[#03261a]/95 backdrop-blur-md shadow-[0_8px_30px_rgba(2,24,16,0.35)] text-white border-b border-emerald-400/20'
+      : 'fixed top-0 left-0 right-0 z-50 bg-gradient-to-b from-[#022419]/85 via-[#032a1d]/55 to-transparent text-white border-b border-white/[0.08]'
     : isDark
-      ? 'sticky top-0 z-50 border-b border-white/10 bg-[#05291d]/95 text-white backdrop-blur-md'
+      ? 'sticky top-0 z-50 border-b border-white/10 bg-[#05291d]/95 text-white backdrop-blur-md shadow-sm'
       : 'sticky top-0 z-50 border-b border-[#e4ece7] bg-white/95 text-[#092b1d] shadow-sm backdrop-blur-md';
 
   return (
-    <header className={`transition-colors ${headerBg}`}>
+    <header className={`transition-all duration-300 ${headerBg}`}>
       <div className="mx-auto max-w-[1380px] px-5 sm:px-8 lg:px-12">
         <div className="flex h-[74px] items-center justify-between gap-4">
           {/* Logo */}
